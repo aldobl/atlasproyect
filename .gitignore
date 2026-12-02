@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+.env
+.env.*
+
+# Protección: nunca subir ROMs, BIOS, carátulas locales ni motores pesados a GitHub
+public/roms/**
+!public/roms/**/.gitkeep
+public/covers/**
+!public/covers/.gitkeep
+public/emulatorjs/
