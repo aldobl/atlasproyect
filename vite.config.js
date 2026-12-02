@@ -80,6 +80,7 @@ function localRomsAutoCatalog() {
                 biosUrl,
                 cover: findCover(baseName),
                 genre: system.toUpperCase(),
+                hardwareTier: system === 'psx' || system === 'n64' ? 3 : 1,
                 description: 'Cargado automáticamente desde tu carpeta local public/roms.',
               })
             }
@@ -88,7 +89,7 @@ function localRomsAutoCatalog() {
 
         scanDir(romsRoot)
         res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({ name: 'Carpeta Local Automática', baseUrl: '', games }))
+        res.end(JSON.stringify({ name: 'AtlasProyect Local', baseUrl: '', games }))
       })
     },
   }

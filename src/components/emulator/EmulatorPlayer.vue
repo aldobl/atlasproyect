@@ -10,11 +10,12 @@ import {
   Sparkles,
   Save,
   FolderOpen,
-  HardDrive,
   Gauge,
+  WifiOff,
 } from 'lucide-vue-next'
 import { getCoreForGame, SYSTEMS, WEBGL_SHADERS, AVAILABLE_CORES } from '../../services/coreMapper'
 import { saveQuickState, loadQuickState } from '../../services/saveStateService'
+import { getOfflineRomRecord } from '../../services/offlineRomService'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useLobbyStore } from '../../stores/lobbyStore'
 
@@ -33,9 +34,17 @@ const hasQuickSave = ref(false)
 const toastMsg = ref('')
 let toastTimer = null
 
+// Resolución de ROM desde bóveda offline (si existe) o desde R2
+const readyToMount = ref(false)
+const usingOfflineCache = ref(false)
+const resolvedRomUrl = ref('')
+const resolvedBiosUrl = ref('')
+const createdBlobUrls = []
+
+// Aplica los ajustes preconfigurados por el Admin para este juego
 const activeCore = ref(getCoreForGame(props.game))
-const activeShader = ref(library.emuPrefs.shader || 'disabled')
-const activeVsync = ref(library.emuPrefs.vsync || 'disabled')
+const activeShader = ref(props.game.defaultShader || library.emuPrefs.shader || 'disabled')
+const activeVsync = ref(props.game.vsync || library.emuPrefs.vsync || 'disabled')
 
 const systemLabel = computed(() => SYSTEMS[props.game.system]?.label || props.game.system)
 const prefs = computed(() => library.emuPrefs)
@@ -72,16 +81,15 @@ const dataPath = computed(() => {
 })
 
 const iframeHtml = computed(() => {
+  if (!readyToMount.value) return ''
   void reloadCounter.value
 
-  const safeRom = JSON.stringify(toAbsoluteUrl(props.game.romUrl))
-  const safeBios = props.game.biosUrl ? JSON.stringify(toAbsoluteUrl(props.game.biosUrl)) : '""'
+  const safeRom = JSON.stringify(toAbsoluteUrl(resolvedRomUrl.value))
+  const safeBios = resolvedBiosUrl.value ? JSON.stringify(toAbsoluteUrl(resolvedBiosUrl.value)) : '""'
   const safeCore = JSON.stringify(activeCore.value)
   const safeFileName = JSON.stringify(originalFileName.value)
   const isArcade = ['fbneo', 'mame2003_plus', 'fbalpha2012_cps1', 'fbalpha2012_cps2'].includes(activeCore.value)
-  const ejsGameName = isArcade && originalFileName.value
-    ? originalFileName.value
-    : props.game.title
+  const ejsGameName = isArcade && originalFileName.value ? originalFileName.value : props.game.title
   const safeName = JSON.stringify(ejsGameName)
   const safeShader = JSON.stringify(activeShader.value)
   const safeVsync = JSON.stringify(activeVsync.value)
@@ -105,7 +113,13 @@ const iframeHtml = computed(() => {
       let romInput = ${safeRom};
       const origName = ${safeFileName};
 
-      if (typeof romInput === 'string' && romInput.startsWith('blob:') && origName) {
+      // Si viene de blob: (local/offline) o de URL opaca sin extensión (.zip), reconstruye File con nombre real
+      const needsFileWrap =
+        origName &&
+        typeof romInput === 'string' &&
+        (romInput.startsWith('blob:') || !romInput.split('?')[0].endsWith(origName));
+
+      if (needsFileWrap) {
         const res = await fetch(romInput);
         const blob = await res.blob();
         romInput = new File([blob], origName, { type: 'application/octet-stream' });
@@ -159,7 +173,7 @@ const iframeHtml = computed(() => {
       const loader = document.createElement('script');
       loader.src = ${safeDataPath} + 'loader.js';
       loader.onerror = () => {
-        window.parent.postMessage({ type: 'ejs-toast', text: 'No se encontró loader.js (usa modo CDN Online)' }, '*');
+        window.parent.postMessage({ type: 'ejs-toast', text: 'No se pudo cargar EmulatorJS (revisa conexión)' }, '*');
       };
       document.body.appendChild(loader);
     })();
@@ -189,9 +203,13 @@ async function triggerQuickLoad() {
 
 async function handleIframeMessage(ev) {
   if (ev.data?.type === 'ejs-save-data' && ev.data.state) {
-    await saveQuickState(props.game.id, ev.data.state)
+    await saveQuickState(props.game.id, ev.data.state, { synced: false })
     hasQuickSave.value = true
-    showToast('Partida guardada (Slot Rápido)')
+    showToast(
+      library.isOnline
+        ? 'Partida guardada (Slot Rápido)'
+        : 'Guardado Offline (pendiente de sincronizar)'
+    )
   } else if (ev.data?.type === 'ejs-toast' && ev.data.text) {
     showToast(ev.data.text)
   }
@@ -199,24 +217,39 @@ async function handleIframeMessage(ev) {
 
 onMounted(async () => {
   window.addEventListener('message', handleIframeMessage)
-  const existing = await loadQuickState(props.game.id)
+
+  // Verifica si el juego existe en la bóveda offline para cargarlo instantáneo sin red
+  const offlineRec = await getOfflineRomRecord(props.game.id).catch(() => null)
+  if (offlineRec?.romBlob) {
+    const romObjUrl = URL.createObjectURL(offlineRec.romBlob)
+    createdBlobUrls.push(romObjUrl)
+    resolvedRomUrl.value = romObjUrl
+    if (offlineRec.biosBlob) {
+      const biosObjUrl = URL.createObjectURL(offlineRec.biosBlob)
+      createdBlobUrls.push(biosObjUrl)
+      resolvedBiosUrl.value = biosObjUrl
+    }
+    usingOfflineCache.value = true
+  } else {
+    resolvedRomUrl.value = props.game.romUrl
+    resolvedBiosUrl.value = props.game.biosUrl || ''
+  }
+
+  const existing = await loadQuickState(props.game.id).catch(() => null)
   hasQuickSave.value = Boolean(existing?.state)
+  readyToMount.value = true
 })
 
 onUnmounted(() => {
   window.removeEventListener('message', handleIframeMessage)
   clearTimeout(toastTimer)
+  for (const u of createdBlobUrls) URL.revokeObjectURL(u)
 })
 
 function cycleCrtOverlay() {
   const order = ['off', 'light', 'strong']
   const next = order[(order.indexOf(prefs.value.crtOverlay) + 1) % order.length]
   library.updateEmuPrefs({ crtOverlay: next })
-}
-
-function setDataSource(mode) {
-  library.updateEmuPrefs({ dataSource: mode })
-  reloadCounter.value++
 }
 
 function setVsync(mode) {
@@ -233,7 +266,9 @@ function applyWebGLShader(shaderId) {
 
 function switchCore(coreId) {
   activeCore.value = coreId
-  library.updateGameOverride(props.game.id, { core: coreId })
+  if (library.isAdmin) {
+    library.saveGameAsAdmin(props.game, { core: coreId }).catch(() => {})
+  }
   reloadCounter.value++
 }
 
@@ -262,7 +297,15 @@ const crtLabel = computed(() => {
       <div class="flex items-center gap-2 min-w-0">
         <span class="flex h-2.5 w-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0"></span>
         <div class="truncate">
-          <h2 class="text-xs sm:text-base font-bold text-white truncate">{{ game.title }}</h2>
+          <h2 class="text-xs sm:text-base font-bold text-white truncate flex items-center gap-1.5">
+            {{ game.title }}
+            <span
+              v-if="usingOfflineCache"
+              class="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300"
+            >
+              <WifiOff class="h-2.5 w-2.5" /> OFFLINE
+            </span>
+          </h2>
           <p class="text-[10px] sm:text-[11px] text-zinc-400 flex items-center gap-1">
             <Cpu class="w-3 h-3 text-cyan-400 shrink-0" />
             <span class="truncate">{{ systemLabel }} · {{ activeCore }}</span>
@@ -355,6 +398,7 @@ const crtLabel = computed(() => {
         ]"
       >
         <iframe
+          v-if="readyToMount"
           ref="iframeRef"
           :key="reloadCounter"
           :srcdoc="iframeHtml"
@@ -366,6 +410,7 @@ const crtLabel = computed(() => {
         <div v-if="prefs.crtOverlay === 'strong'" class="pointer-events-none absolute inset-0 crt-scanlines-strong crt-vignette"></div>
       </div>
 
+      <!-- Ajustes de Cabina (opciones técnicas avanzadas solo en Modo Admin) -->
       <aside
         v-if="showSettings"
         class="absolute top-2 right-2 bottom-2 z-30 w-80 max-w-[92vw] overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950/95 p-4 backdrop-blur-xl shadow-2xl space-y-5"
@@ -377,50 +422,6 @@ const crtLabel = computed(() => {
           <button @click="showSettings = false" class="text-zinc-400 hover:text-white cursor-pointer">
             <X class="h-4 w-4" />
           </button>
-        </div>
-
-        <!-- VSync (Rendimiento móvil) -->
-        <div class="space-y-2">
-          <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-            <Gauge class="h-3.5 w-3.5 text-cyan-400" /> VSync (Rendimiento)
-          </label>
-          <div class="grid grid-cols-2 gap-1.5">
-            <button
-              @click="setVsync('disabled')"
-              :class="['rounded-lg py-1.5 text-xs font-bold cursor-pointer', activeVsync !== 'enabled' ? 'bg-emerald-400 text-zinc-950' : 'bg-zinc-900 text-zinc-400']"
-            >
-              Desactivado (Rápido)
-            </button>
-            <button
-              @click="setVsync('enabled')"
-              :class="['rounded-lg py-1.5 text-xs font-bold cursor-pointer', activeVsync === 'enabled' ? 'bg-cyan-400 text-zinc-950' : 'bg-zinc-900 text-zinc-400']"
-            >
-              Activado
-            </button>
-          </div>
-          <p class="text-[11px] text-zinc-500">
-            Desactivado por defecto para evitar lentitud en pantallas móviles de 90/120 Hz.
-          </p>
-        </div>
-
-        <div class="space-y-2">
-          <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-            <HardDrive class="h-3.5 w-3.5 text-emerald-400" /> Origen de Núcleos
-          </label>
-          <div class="grid grid-cols-2 gap-1.5">
-            <button
-              @click="setDataSource('cdn')"
-              :class="['rounded-lg py-1.5 text-xs font-bold cursor-pointer', prefs.dataSource !== 'local' ? 'bg-cyan-400 text-zinc-950' : 'bg-zinc-900 text-zinc-400']"
-            >
-              CDN Online
-            </button>
-            <button
-              @click="setDataSource('local')"
-              :class="['rounded-lg py-1.5 text-xs font-bold cursor-pointer', prefs.dataSource === 'local' ? 'bg-emerald-400 text-zinc-950' : 'bg-zinc-900 text-zinc-400']"
-            >
-              Local
-            </button>
-          </div>
         </div>
 
         <div class="space-y-2">
@@ -485,15 +486,40 @@ const crtLabel = computed(() => {
           </div>
         </div>
 
-        <div class="space-y-2 border-t border-zinc-800 pt-3">
-          <label class="text-xs font-bold uppercase tracking-wider text-zinc-400">Núcleo de Emulación</label>
-          <select
-            :value="activeCore"
-            @change="switchCore($event.target.value)"
-            class="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-xs text-white"
-          >
-            <option v-for="c in AVAILABLE_CORES" :key="c.id" :value="c.id">{{ c.label }}</option>
-          </select>
+        <!-- Controles avanzados visibles para Admin o ROMs locales -->
+        <div v-if="library.isAdmin || game.isLocal" class="space-y-4 border-t border-amber-500/30 pt-3">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-amber-300">Controles de Administrador</p>
+
+          <div class="space-y-2">
+            <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+              <Gauge class="h-3.5 w-3.5 text-cyan-400" /> VSync
+            </label>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button
+                @click="setVsync('disabled')"
+                :class="['rounded-lg py-1.5 text-xs font-bold cursor-pointer', activeVsync !== 'enabled' ? 'bg-emerald-400 text-zinc-950' : 'bg-zinc-900 text-zinc-400']"
+              >
+                Off (Rápido)
+              </button>
+              <button
+                @click="setVsync('enabled')"
+                :class="['rounded-lg py-1.5 text-xs font-bold cursor-pointer', activeVsync === 'enabled' ? 'bg-cyan-400 text-zinc-950' : 'bg-zinc-900 text-zinc-400']"
+              >
+                On
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <label class="text-xs font-bold uppercase tracking-wider text-zinc-400">Núcleo de Emulación</label>
+            <select
+              :value="activeCore"
+              @change="switchCore($event.target.value)"
+              class="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-xs text-white"
+            >
+              <option v-for="c in AVAILABLE_CORES" :key="c.id" :value="c.id">{{ c.label }}</option>
+            </select>
+          </div>
         </div>
 
         <button

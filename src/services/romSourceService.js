@@ -6,13 +6,24 @@ function resolveUrl(path, baseUrl = '') {
   return cleanBase ? `${cleanBase}${cleanPath}` : path
 }
 
+export function getWorkerBaseUrl(sourceUrl = '') {
+  try {
+    const u = new URL(sourceUrl)
+    return u.origin
+  } catch {
+    return ''
+  }
+}
+
 export function normalizeCatalog(raw, sourceUrl = 'local') {
   const baseUrl = raw.baseUrl || ''
   const games = Array.isArray(raw.games) ? raw.games : Array.isArray(raw) ? raw : []
 
   return {
-    name: raw.name || 'Catálogo Externo',
+    name: raw.name || 'AtlasProyect Vault',
     sourceUrl,
+    supportsAdmin: Boolean(raw.supportsAdmin),
+    privateStream: Boolean(raw.privateStream),
     games: games.map((g, idx) => {
       const resolvedRom = resolveUrl(g.romUrl, baseUrl)
       const fallbackName = resolvedRom.split('?')[0].split('/').pop() || ''
@@ -28,6 +39,11 @@ export function normalizeCatalog(raw, sourceUrl = 'local') {
         year: g.year || '',
         genre: g.genre || 'Arcade',
         description: g.description || '',
+        sizeBytes: g.sizeBytes || 0,
+        hardwareTier: Number(g.hardwareTier || (g.system === 'psx' || g.system === 'n64' ? 3 : 1)),
+        vsync: g.vsync || 'disabled',
+        defaultShader: g.defaultShader || 'disabled',
+        hidden: Boolean(g.hidden),
         sourceName: raw.name || 'Remoto',
         sourceUrl,
         isLocal: false,
@@ -36,14 +52,68 @@ export function normalizeCatalog(raw, sourceUrl = 'local') {
   }
 }
 
-export async function fetchRemoteCatalog(url) {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`HTTP ${res.status}: No se pudo leer el catálogo JSON`)
+export async function fetchRemoteCatalog(url, { adminKey = '', accessKey = '' } = {}) {
+  const headers = {}
+  if (adminKey) headers['X-Admin-Key'] = adminKey
+  if (accessKey) headers['X-Access-Key'] = accessKey
+  const res = await fetch(url, { headers })
+  if (!res.ok) throw new Error(`HTTP ${res.status}: No se pudo leer el catálogo`)
   const data = await res.json()
   return normalizeCatalog(data, url)
 }
 
-export function compressCoverImage(file, maxWidth = 360, quality = 0.82) {
+export async function verifyWorkerAdminKey(sourceUrl, adminKey) {
+  const origin = getWorkerBaseUrl(sourceUrl)
+  if (!origin) throw new Error('Conecta primero la URL de tu Cloudflare Worker.')
+  const res = await fetch(`${origin}/admin/verify`, {
+    method: 'POST',
+    headers: { 'X-Admin-Key': adminKey },
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Error ${res.status}: Clave inválida`)
+  }
+  return data
+}
+
+export async function saveWorkerAdminConfig(sourceUrl, adminKey, gameId, patch) {
+  const origin = getWorkerBaseUrl(sourceUrl)
+  const res = await fetch(`${origin}/admin/config`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Key': adminKey,
+    },
+    body: JSON.stringify({ gameId, patch }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Error ${res.status} al guardar en R2`)
+  }
+  return data
+}
+
+export async function uploadWorkerCover(sourceUrl, adminKey, gameId, blob) {
+  const origin = getWorkerBaseUrl(sourceUrl)
+  const res = await fetch(`${origin}/admin/cover?id=${encodeURIComponent(gameId)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': blob.type || 'image/webp',
+      'X-Admin-Key': adminKey,
+    },
+    body: blob,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Error ${res.status} al subir carátula a R2`)
+  }
+  return data.coverUrl
+}
+
+/**
+ * Comprime la carátula a WebP liviano devolviendo tanto DataURL (preview/local) como Blob (subida a R2).
+ */
+export function compressCoverImage(file, maxWidth = 420, quality = 0.84) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(new Error('No se pudo leer la imagen'))
@@ -57,8 +127,19 @@ export function compressCoverImage(file, maxWidth = 360, quality = 0.82) {
         canvas.height = Math.round(img.height * scale)
         const ctx = canvas.getContext('2d')
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+
         const dataUrl = canvas.toDataURL('image/webp', quality)
-        resolve(dataUrl.startsWith('data:image/webp') ? dataUrl : canvas.toDataURL('image/jpeg', quality))
+        const finalType = dataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg'
+        canvas.toBlob(
+          (blob) => {
+            resolve({
+              dataUrl: finalType === 'image/webp' ? dataUrl : canvas.toDataURL('image/jpeg', quality),
+              blob,
+            })
+          },
+          finalType,
+          quality
+        )
       }
       img.src = reader.result
     }

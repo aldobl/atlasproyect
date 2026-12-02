@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { Play, Gamepad2, HardDrive, Heart, Pencil } from 'lucide-vue-next'
+import { Play, Gamepad2, HardDrive, Heart, Pencil, DownloadCloud, EyeOff } from 'lucide-vue-next'
 import { SYSTEMS } from '../../services/coreMapper'
 import { useLibraryStore } from '../../stores/libraryStore'
 
@@ -12,12 +12,16 @@ const emit = defineEmits(['play', 'detail', 'edit'])
 const library = useLibraryStore()
 const sysMeta = computed(() => SYSTEMS[props.game.system] || SYSTEMS.arcade)
 const fav = computed(() => library.isFavorite(props.game.id))
+const canEdit = computed(() => library.isAdmin || props.game.isLocal)
 </script>
 
 <template>
   <article
     @click="emit('detail', game)"
-    class="group relative w-40 sm:w-48 shrink-0 cursor-pointer overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-900 transition-all duration-300 hover:-translate-y-1.5 hover:border-cyan-400/60 hover:shadow-[0_0_28px_rgba(6,182,212,0.22)]"
+    :class="[
+      'group relative w-40 sm:w-48 shrink-0 cursor-pointer overflow-hidden rounded-2xl border bg-zinc-900 transition-all duration-300 hover:-translate-y-1.5 hover:border-cyan-400/60 hover:shadow-[0_0_28px_rgba(6,182,212,0.22)]',
+      game.hidden ? 'border-amber-500/50 opacity-75' : 'border-zinc-800/90',
+    ]"
   >
     <div class="relative aspect-[3/4] w-full overflow-hidden bg-zinc-950">
       <img
@@ -70,22 +74,41 @@ const fav = computed(() => library.isFavorite(props.game.id))
           <Heart :class="['h-3.5 w-3.5', fav ? 'fill-current' : '']" />
         </button>
 
+        <!-- Botón Editar: visible SOLO en Modo Admin o para ROMs locales -->
         <button
+          v-if="canEdit"
           @click.stop="emit('edit', game)"
-          class="rounded-lg bg-zinc-950/75 p-1.5 text-zinc-300 backdrop-blur-md opacity-85 sm:opacity-0 sm:group-hover:opacity-100 hover:text-cyan-300 transition cursor-pointer"
-          title="Editar carátula y ficha"
+          class="rounded-lg bg-amber-400/90 p-1.5 text-zinc-950 shadow backdrop-blur-md hover:bg-amber-300 transition cursor-pointer"
+          title="Editar ficha y carátula (Admin)"
         >
           <Pencil class="h-3.5 w-3.5" />
         </button>
       </div>
 
-      <span
-        v-if="game.isLocal"
-        class="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-zinc-300 backdrop-blur"
-        title="ROM cargada localmente"
-      >
-        <HardDrive class="h-3 w-3 text-cyan-400" /> Local
-      </span>
+      <!-- Badges inferiores: Offline / Oculto / Local -->
+      <div class="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-1">
+        <span
+          v-if="game.isOfflineReady"
+          class="inline-flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-bold text-zinc-950"
+          title="Guardado en bóveda offline"
+        >
+          <DownloadCloud class="h-3 w-3" /> Offline
+        </span>
+        <span
+          v-else-if="game.isLocal"
+          class="inline-flex items-center gap-1 rounded bg-zinc-950/80 px-1.5 py-0.5 text-[10px] text-zinc-300 backdrop-blur"
+        >
+          <HardDrive class="h-3 w-3 text-cyan-400" /> Local
+        </span>
+
+        <span
+          v-if="game.hidden"
+          class="ml-auto inline-flex items-center gap-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-zinc-950"
+          title="Oculto para jugadores normales"
+        >
+          <EyeOff class="h-3 w-3" /> Borrador
+        </span>
+      </div>
     </div>
 
     <div class="p-3">
@@ -94,7 +117,12 @@ const fav = computed(() => library.isFavorite(props.game.id))
       </h3>
       <p class="mt-0.5 flex items-center justify-between text-xs text-zinc-400 gap-2">
         <span class="truncate">{{ game.genre || 'Arcade' }}</span>
-        <span v-if="game.year" class="shrink-0 font-mono text-[11px]">{{ game.year }}</span>
+        <span
+          v-if="game.compat"
+          :class="['shrink-0 rounded px-1.5 py-0.2 text-[10px] font-bold border', game.compat.color]"
+        >
+          {{ game.compat.badge }}
+        </span>
       </p>
     </div>
   </article>

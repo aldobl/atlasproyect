@@ -1,8 +1,21 @@
 <script setup>
-import { computed } from 'vue'
-import { X, Play, Heart, Pencil, Cpu, Calendar, Tag, Gamepad2, AlertTriangle } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
+import {
+  X,
+  Play,
+  Heart,
+  Pencil,
+  Cpu,
+  Calendar,
+  Tag,
+  Gamepad2,
+  AlertTriangle,
+  DownloadCloud,
+  Trash2,
+} from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { SYSTEMS, getCoreForGame } from '../../services/coreMapper'
+import { formatBytes } from '../../services/offlineRomService'
 
 const props = defineProps({
   game: { type: Object, required: true },
@@ -10,9 +23,26 @@ const props = defineProps({
 const emit = defineEmits(['close', 'play', 'edit'])
 
 const library = useLibraryStore()
+const offlineError = ref('')
+
 const sysMeta = computed(() => SYSTEMS[props.game.system] || SYSTEMS.arcade)
 const activeCore = computed(() => getCoreForGame(props.game))
 const fav = computed(() => library.isFavorite(props.game.id))
+const canEdit = computed(() => library.isAdmin || props.game.isLocal)
+const isDownloading = computed(() => library.downloadingOfflineId === props.game.id)
+
+async function toggleOffline() {
+  offlineError.value = ''
+  try {
+    if (props.game.isOfflineReady) {
+      await library.deleteGameOffline(props.game.id)
+    } else {
+      await library.downloadGameOffline(props.game)
+    }
+  } catch (err) {
+    offlineError.value = err.message
+  }
+}
 </script>
 
 <template>
@@ -20,7 +50,7 @@ const fav = computed(() => library.isFavorite(props.game.id))
     class="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
     @click.self="emit('close')"
   >
-    <div class="w-full max-w-2xl overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl">
+    <div class="w-full max-w-2xl overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl max-h-[92vh] overflow-y-auto">
       <div class="relative h-56 sm:h-64 w-full overflow-hidden bg-zinc-900">
         <img
           v-if="game.cover"
@@ -48,29 +78,38 @@ const fav = computed(() => library.isFavorite(props.game.id))
           </div>
 
           <div class="min-w-0 flex-1">
-            <span :class="['inline-block rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider mb-1.5', sysMeta.badge]">
-              {{ sysMeta.label }}
-            </span>
+            <div class="flex flex-wrap items-center gap-1.5 mb-1.5">
+              <span :class="['inline-block rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider', sysMeta.badge]">
+                {{ sysMeta.label }}
+              </span>
+              <span
+                v-if="game.compat"
+                :class="['inline-block rounded-md border px-2 py-0.5 text-[10px] font-bold', game.compat.color]"
+              >
+                {{ game.compat.badge }}
+              </span>
+            </div>
             <h2 class="text-2xl sm:text-3xl font-black text-white truncate">{{ game.title }}</h2>
           </div>
         </div>
       </div>
 
       <div class="p-5 sm:p-6 space-y-5">
+        <!-- Advertencia de hardware o ZIP -->
         <div
-          v-if="game.warning"
+          v-if="game.compat?.warning || game.warning"
           class="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200"
         >
           <AlertTriangle class="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-          <span>{{ game.warning }}</span>
+          <span>{{ game.warning || game.compat.warning }}</span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+        <div class="flex flex-wrap items-center gap-2.5 text-xs text-zinc-400">
           <span class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1">
-            <Cpu class="h-3.5 w-3.5 text-cyan-400" /> Núcleo: <strong class="text-zinc-200">{{ activeCore }}</strong>
+            <Cpu class="h-3.5 w-3.5 text-cyan-400" /> {{ activeCore }}
           </span>
-          <span v-if="game.fileName" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1 font-mono text-[11px]">
-            {{ game.fileName }}
+          <span v-if="game.sizeBytes" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1 font-mono">
+            {{ formatBytes(game.sizeBytes) }}
           </span>
           <span v-if="game.genre" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1">
             <Tag class="h-3.5 w-3.5 text-fuchsia-400" /> {{ game.genre }}
@@ -81,21 +120,50 @@ const fav = computed(() => library.isFavorite(props.game.id))
         </div>
 
         <p class="text-sm text-zinc-300 leading-relaxed">
-          {{ game.description || 'Sin descripción aún. Puedes editar la ficha para agregar carátula, sinopsis o cambiar el núcleo de emulación.' }}
+          {{ game.description || 'Listo para ejecutar con los ajustes preconfigurados de AtlasProyect.' }}
         </p>
 
-        <div class="flex flex-wrap items-center gap-3 pt-1">
+        <p v-if="offlineError" class="rounded-lg border border-red-500/40 bg-red-500/10 p-2.5 text-xs text-red-300">
+          {{ offlineError }}
+        </p>
+
+        <div class="flex flex-wrap items-center gap-2.5 pt-1">
           <button
             @click="emit('play', game)"
             class="flex-1 sm:flex-none flex items-center justify-center gap-2 rounded-xl bg-cyan-400 px-7 py-3 text-sm font-black text-zinc-950 hover:bg-cyan-300 transition shadow-lg shadow-cyan-500/20 cursor-pointer"
           >
-            <Play class="h-5 w-5 fill-current" /> JUGAR
+            <Play class="h-5 w-5 fill-current" />
+            {{ game.compat?.status === 'heavy' ? 'PROBAR IGUAL' : 'JUGAR' }}
+          </button>
+
+          <!-- Botón Bóveda Offline (máx 3 juegos) -->
+          <button
+            v-if="!game.isLocal"
+            @click="toggleOffline"
+            :disabled="isDownloading"
+            :class="[
+              'flex items-center gap-2 rounded-xl border px-4 py-3 text-xs sm:text-sm font-semibold transition cursor-pointer disabled:opacity-50',
+              game.isOfflineReady
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-red-500/15 hover:border-red-500/40 hover:text-red-300'
+                : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-emerald-400/50 hover:text-emerald-300',
+            ]"
+            title="Guarda el juego en este dispositivo por 7 días para jugar sin internet"
+          >
+            <Trash2 v-if="game.isOfflineReady" class="h-4 w-4" />
+            <DownloadCloud v-else class="h-4 w-4" />
+            {{
+              isDownloading
+                ? 'Descargando...'
+                : game.isOfflineReady
+                  ? 'Quitar Offline'
+                  : `Guardar Offline (${library.offlineList.length}/${library.maxOfflineGames})`
+            }}
           </button>
 
           <button
             @click="library.toggleFavorite(game.id)"
             :class="[
-              'flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition cursor-pointer',
+              'flex items-center gap-2 rounded-xl border px-4 py-3 text-xs sm:text-sm font-semibold transition cursor-pointer',
               fav
                 ? 'border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-300'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800',
@@ -106,10 +174,11 @@ const fav = computed(() => library.isFavorite(props.game.id))
           </button>
 
           <button
+            v-if="canEdit"
             @click="emit('edit', game)"
-            class="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm font-semibold text-zinc-200 hover:border-cyan-400/50 hover:text-cyan-300 transition cursor-pointer"
+            class="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs sm:text-sm font-bold text-amber-300 hover:bg-amber-500/25 transition cursor-pointer"
           >
-            <Pencil class="h-4 w-4" /> Editar Carátula / Ficha
+            <Pencil class="h-4 w-4" /> Editar (Admin)
           </button>
         </div>
       </div>

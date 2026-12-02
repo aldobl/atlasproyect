@@ -48,7 +48,7 @@ async function handleConnectRemote() {
     statusMsg.value = `Conectado: "${cat.name}" (${cat.games.length} juegos).`
     remoteUrl.value = ''
   } catch (err) {
-    warningMsg.value = `No se pudo conectar (${err.message}). Revisa que la URL sea pública y tenga CORS habilitado.`
+    warningMsg.value = `No se pudo conectar (${err.message}). Revisa que la URL empiece con https:// y tenga CORS habilitado.`
   }
 }
 
@@ -113,7 +113,7 @@ async function copyShareLink(sourceUrl) {
 
       <div v-if="activeTab === 'r2'" class="mt-5 space-y-4">
         <p class="text-xs text-zinc-400 leading-relaxed">
-          Pega el enlace de tu <strong class="text-cyan-300">Cloudflare Worker</strong> (catálogo automático) o el enlace directo a tu <code class="text-zinc-200">catalog.json</code> en R2.
+          Pega el enlace de tu <strong class="text-cyan-300">Cloudflare Worker</strong> de AtlasProyect (si configuraste clave privada <code class="text-zinc-300">ACCESS_KEY</code>, agrégala como <code class="text-zinc-300">?key=TU_CLAVE</code>).
         </p>
         <div class="flex gap-2">
           <input
@@ -144,7 +144,6 @@ async function copyShareLink(sourceUrl) {
               <button
                 @click="copyShareLink(src)"
                 class="flex items-center gap-1 rounded bg-zinc-800 px-2 py-1 text-cyan-300 hover:bg-zinc-700 cursor-pointer"
-                title="Copiar enlace directo para abrir desde cualquier dispositivo"
               >
                 <Check v-if="copiedUrl === src" class="h-3.5 w-3.5 text-emerald-400" />
                 <Copy v-else class="h-3.5 w-3.5" />
@@ -164,7 +163,7 @@ async function copyShareLink(sourceUrl) {
 
       <div v-if="activeTab === 'rom'" class="mt-5 space-y-4">
         <div>
-          <label class="block text-xs font-medium text-zinc-400 mb-1">Consola (auto-detecta incluso dentro de .zip)</label>
+          <label class="block text-xs font-medium text-zinc-400 mb-1">Consola (auto-detecta dentro de .zip)</label>
           <select v-model="selectedSystem" class="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-white">
             <option value="">Auto-detectar (lee el interior de archivos .zip)</option>
             <option v-for="(meta, key) in SYSTEMS" :key="key" :value="key">{{ meta.label }}</option>
@@ -183,7 +182,7 @@ async function copyShareLink(sourceUrl) {
         <label class="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-700 bg-zinc-900/50 p-7 text-center hover:border-cyan-400 transition">
           <Upload class="h-8 w-8 text-cyan-400 mb-2" />
           <span class="text-sm font-semibold text-white">Seleccionar archivo(s) ROM</span>
-          <span class="mt-1 text-xs text-zinc-400">Detecta .nes/.sfc/.gba dentro de .zip y valida romsets arcade</span>
+          <span class="mt-1 text-xs text-zinc-400">Se ejecuta localmente en tu navegador</span>
           <input type="file" multiple class="hidden" @change="handleRomUpload" />
         </label>
       </div>
@@ -198,8 +197,8 @@ async function copyShareLink(sourceUrl) {
 
         <div v-if="library.games.length" class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 flex items-center justify-between gap-3">
           <div>
-            <p class="text-xs font-bold text-white">Exportar catálogo editado</p>
-            <p class="text-[11px] text-zinc-400">Descarga tu catalog.json con títulos, núcleos y carátulas.</p>
+            <p class="text-xs font-bold text-white">Exportar respaldo JSON</p>
+            <p class="text-[11px] text-zinc-400">Descarga una copia de tu catálogo actual.</p>
           </div>
           <button
             @click="library.exportCatalogJson()"

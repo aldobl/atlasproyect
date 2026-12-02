@@ -1,5 +1,5 @@
 <script setup>
-import { Play, PlusCircle, Sparkles, Info, Heart } from 'lucide-vue-next'
+import { Play, PlusCircle, Sparkles, Info, Heart, WifiOff } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { SYSTEMS } from '../../services/coreMapper'
 
@@ -30,7 +30,18 @@ const library = useLibraryStore()
           <span class="rounded-full bg-zinc-900/90 border border-zinc-700 px-2.5 py-1 text-[11px] font-semibold text-zinc-300">
             {{ SYSTEMS[game.system]?.label || game.system }}
           </span>
-          <span v-if="game.year" class="text-xs font-mono text-zinc-400">{{ game.year }}</span>
+          <span
+            v-if="game.compat"
+            :class="['rounded-full border px-2.5 py-1 text-[11px] font-bold', game.compat.color]"
+          >
+            {{ game.compat.badge }}
+          </span>
+          <span
+            v-if="game.isOfflineReady"
+            class="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300"
+          >
+            <WifiOff class="h-3 w-3" /> Listo Offline
+          </span>
         </div>
 
         <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white drop-shadow">
@@ -38,7 +49,7 @@ const library = useLibraryStore()
         </h1>
 
         <p class="text-sm sm:text-base text-zinc-300 line-clamp-2 max-w-xl">
-          {{ game.description || 'Presiona jugar para iniciar la máquina directamente en tu navegador con soporte táctil y gamepad.' }}
+          {{ game.description || 'Presiona jugar para iniciar la máquina directamente en tu navegador con ajustes optimizados.' }}
         </p>
 
         <div class="flex flex-wrap items-center gap-3 pt-2">
@@ -53,7 +64,7 @@ const library = useLibraryStore()
             @click="emit('detail', game)"
             class="flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/80 px-4 py-3 text-sm font-semibold text-white hover:bg-zinc-800 transition cursor-pointer"
           >
-            <Info class="h-4 w-4 text-cyan-400" /> Ficha y Carátula
+            <Info class="h-4 w-4 text-cyan-400" /> Detalles y Offline
           </button>
 
           <button
@@ -80,16 +91,20 @@ const library = useLibraryStore()
     </div>
 
     <div v-else class="relative z-10 max-w-2xl space-y-4">
-      <span class="inline-block rounded-full bg-fuchsia-500/15 border border-fuchsia-500/30 px-3 py-1 text-xs font-bold text-fuchsia-300 uppercase tracking-widest">
-        Insert Coin
+      <span class="inline-block rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-xs font-bold text-amber-300 uppercase tracking-widest">
+        AtlasProyect
       </span>
       <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white">
-        Tu Salón Arcade en la Nube
+        {{ library.isOnline ? 'Tu Salón Arcade en la Nube' : 'Sin conexión a internet' }}
       </h1>
       <p class="text-sm sm:text-base text-zinc-400">
-        Conecta tu bucket de <span class="text-cyan-300 font-semibold">Cloudflare R2</span> o carga tus propias ROMs para jugar desde cualquier dispositivo.
+        {{
+          library.isOnline
+            ? 'Conecta tu Cloudflare Worker para cargar tu catálogo privado, afinar cada juego como Administrador y guardar hasta 3 juegos offline.'
+            : 'No tienes juegos guardados en tu bóveda offline todavía. Cuando vuelvas a tener internet, guarda hasta 3 juegos desde su ficha.'
+        }}
       </p>
-      <div class="pt-2">
+      <div v-if="library.isOnline" class="pt-2">
         <button
           @click="emit('open-import')"
           class="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-fuchsia-500 px-6 py-3 text-sm font-black text-zinc-950 hover:opacity-90 transition shadow-lg shadow-cyan-500/20 cursor-pointer"

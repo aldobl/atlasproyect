@@ -1,0 +1,10 @@
+{
+  "name": "AtlasProyect — Cloud Arcade",
+  "short_name": "AtlasProyect",
+  "description": "Salón arcade y consolas retro en la nube con soporte offline.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "any"
+}

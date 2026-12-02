@@ -1,5 +1,5 @@
 {
-  "name": "Mi Salón Arcade R2",
+  "name": "AtlasProyect R2",
   "baseUrl": "https://pub-TU_ID_DE_R2.r2.dev",
   "games": [
     {
@@ -13,31 +13,9 @@
       "cover": "/covers/dino.webp",
       "year": 1993,
       "genre": "Beat 'em up",
+      "hardwareTier": 1,
+      "vsync": "disabled",
       "description": "Clásico CPS-1 de Capcom hasta para 3 jugadores. Usar romset FBNeo Non-Merged."
-    },
-    {
-      "id": "snowbros-arcade",
-      "title": "Snow Bros. - Nick & Tom",
-      "fileName": "snowbros.zip",
-      "system": "arcade",
-      "core": "fbneo",
-      "romUrl": "/arcade/snowbros.zip",
-      "cover": "/covers/snowbros.webp",
-      "year": 1990,
-      "genre": "Plataformas / Cooperativo",
-      "description": "Clásico arcade de Toaplan para 1 o 2 jugadores."
-    },
-    {
-      "id": "1942-nes",
-      "title": "1942",
-      "fileName": "1942.zip",
-      "system": "nes",
-      "core": "nes",
-      "romUrl": "/nes/1942.zip",
-      "cover": "/covers/1942.webp",
-      "year": 1985,
-      "genre": "Shoot 'em up",
-      "description": "Clásico de combates aéreos de Capcom."
     }
   ]
 }
