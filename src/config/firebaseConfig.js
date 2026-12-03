@@ -38,7 +38,7 @@ const envEmails = (import.meta.env.VITE_ADMIN_EMAILS || '')
 export const ADMIN_EMAILS = [
   ...envEmails,
   // También puedes escribir tu correo directo aquí entre comillas:
-  // 'tu-correo@gmail.com',
+  'bustoslizana@gmail.com',
 ]
 
 export function isFirebaseConfigured() {
