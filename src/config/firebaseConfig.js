@@ -5,14 +5,26 @@
  *   Settings -> Secrets and variables -> Actions -> Variables
  */
 export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
-  databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL || '',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
-}
+
+  apiKey: "AIzaSyA5RN0iBksX8izwD9RJWj6cMgmGs8StKOg",
+
+  authDomain: "atlasproyect.firebaseapp.com",
+
+  databaseURL: "https://atlasproyect-default-rtdb.firebaseio.com",
+
+  projectId: "atlasproyect",
+
+  storageBucket: "atlasproyect.firebasestorage.app",
+
+  messagingSenderId: "256334429274",
+
+  appId: "1:256334429274:web:22d2c14e241cfab89cac63",
+
+  measurementId: "G-93R1KGWXDB"
+
+};
+
+
 
 /**
  * Correos con permisos de Administrador de plataforma (pueden añadir/quitar
