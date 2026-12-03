@@ -1,59 +1,40 @@
-/**
- * Fuentes de Cloudflare R2 / Workers y catálogos JSON preconfigurados DE FÁBRICA.
- *
- * Puedes agregar aquí uno o VARIOS Cloudflare Workers (ej: uno para Arcade/GBA y otro para PS1)
- * o definirlos en GitHub Actions con la variable VITE_DEFAULT_CATALOG_URLS (separados por coma).
- */
-
 const HARDCODED_FACTORY_SOURCES = [
-  // Descomenta y reemplaza con tu(s) Worker(s) reales para que carguen de fábrica sin pegar nada:
-  {
-     id: 'Base',
-     name: 'Base Principal',
-     url: 'https://atlasproyect.aldobl.workers.dev',
-   type: 'worker',
-     tag: 'Principal',
-   enabled: true,
-     isFactory: true,
-  },
+  // Ejemplo (descomenta y reemplaza con tus URLs reales):
   // {
-  //   id: 'factory-arcade-r2',
-  //   name: 'Bóveda Arcade & Extras',
-  //   url: 'https://tu-worker-2.workers.dev',
+  //   id: 'atlas-r2-main',
+  //   name: 'Bóveda Principal R2',
+  //   url: 'https://tu-worker-1.workers.dev',
   //   type: 'worker',
-  //   tag: 'Extras',
+  //   tag: 'Principal',
   //   enabled: true,
   //   isFactory: true,
   // },
 ]
 
 export function getFactorySources() {
-  const fromEnvRaw =
+  const rawEnv =
     import.meta.env.VITE_DEFAULT_CATALOG_URLS ||
     import.meta.env.VITE_DEFAULT_CATALOG_URL ||
     ''
 
-  const envSources = fromEnvRaw
+  const fromEnv = rawEnv
     .split(',')
     .map((u) => u.trim())
     .filter(Boolean)
-    .map((url, idx) => ({
-      id: `env-source-${idx + 1}`,
-      name: idx === 0 ? 'Bóveda Principal R2' : `Bóveda R2 #${idx + 1}`,
+    .map((url, i) => ({
+      id: `atlas-env-${i + 1}`,
+      name: i === 0 ? 'Bóveda Principal R2' : `Bóveda R2 #${i + 1}`,
       url,
       type: url.toLowerCase().endsWith('.json') ? 'json' : 'worker',
-      tag: idx === 0 ? 'Principal' : `Servidor ${idx + 1}`,
+      tag: i === 0 ? 'Principal' : `Servidor ${i + 1}`,
       enabled: true,
       isFactory: true,
     }))
 
-  // Evita duplicados por URL
   const seen = new Set()
-  const combined = []
-  for (const src of [...HARDCODED_FACTORY_SOURCES, ...envSources]) {
-    if (!src.url || seen.has(src.url)) continue
+  return [...HARDCODED_FACTORY_SOURCES, ...fromEnv].filter((src) => {
+    if (!src.url || seen.has(src.url)) return false
     seen.add(src.url)
-    combined.push(src)
-  }
-  return combined
+    return true
+  })
 }
