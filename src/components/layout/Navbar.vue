@@ -101,9 +101,14 @@ const auth = useAuthStore()
           </span>
         </button>
 
-        <!-- Cuenta Firebase / Perfil -->
+        <!-- Cuenta Firebase / Perfil (espera a auth.initialized para no parpadear "Entrar" al recargar) -->
+        <div
+          v-if="!auth.initialized"
+          class="h-8 w-16 rounded-lg border border-zinc-800 bg-zinc-900 animate-pulse"
+        ></div>
+
         <button
-          v-if="!auth.isLoggedIn"
+          v-else-if="!auth.isLoggedIn"
           @click="emit('open-auth')"
           class="flex items-center gap-1.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/15 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 transition cursor-pointer"
         >

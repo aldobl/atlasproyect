@@ -139,3 +139,67 @@ export function buildLibretroCoverUrl(title = '', system = 'arcade') {
   if (!cleanName) return ''
   return `https://thumbnails.libretro.com/${dir}/Named_Boxarts/${encodeURIComponent(cleanName)}.png`
 }
+
+export const CONTROL_PROFILES = [
+  { id: 'auto', label: 'Automático según consola' },
+  { id: '2btn', label: '2 Botones (B + A — NES / GB / Clásicos)' },
+  { id: 'gba', label: 'GBA (B + A + L / R)' },
+  { id: '3btn', label: 'Sega 3 Botones (A + B + C)' },
+  { id: '4btn', label: '4 Botones + L/R (SNES / PS1)' },
+  { id: 'arcade4', label: 'Arcade 4 Botones + Coin/Start' },
+  { id: 'arcade6', label: 'Arcade 6 Botones (Lucha) + Coin/Start' },
+]
+
+export const SHELL_THEMES = [
+  { id: 'auto', label: 'Automática según consola' },
+  { id: 'arcade', label: 'Cabina Arcade Neón' },
+  { id: 'gb', label: 'Portátil Game Boy Clásica' },
+  { id: 'gba', label: 'Portátil GBA Índigo' },
+  { id: 'nes', label: 'Consola NES Retro' },
+  { id: 'snes', label: 'Super Nintendo Clásica' },
+  { id: 'sega', label: 'Sega Genesis Dark' },
+  { id: 'psx', label: 'PlayStation Titanio' },
+]
+
+export function resolveControlProfile(game) {
+  if (game?.controlProfile && game.controlProfile !== 'auto') return game.controlProfile
+  switch (game?.system) {
+    case 'nes':
+    case 'gb':
+      return '2btn'
+    case 'gba':
+      return 'gba'
+    case 'segaMD':
+      return '3btn'
+    case 'snes':
+    case 'psx':
+    case 'n64':
+      return '4btn'
+    case 'arcade':
+    case 'mame':
+      return 'arcade4'
+    default:
+      return '4btn'
+  }
+}
+
+export function resolveShellTheme(game) {
+  if (game?.shellTheme && game.shellTheme !== 'auto') return game.shellTheme
+  switch (game?.system) {
+    case 'gb':
+      return 'gb'
+    case 'gba':
+      return 'gba'
+    case 'nes':
+      return 'nes'
+    case 'snes':
+      return 'snes'
+    case 'segaMD':
+      return 'sega'
+    case 'psx':
+    case 'n64':
+      return 'psx'
+    default:
+      return 'arcade'
+  }
+}

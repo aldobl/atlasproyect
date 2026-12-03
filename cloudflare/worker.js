@@ -307,6 +307,8 @@ export default {
             hardwareTier: Number(cfg.hardwareTier || defaultTier),
             vsync: cfg.vsync || 'disabled',
             defaultShader: cfg.defaultShader || 'disabled',
+            controlProfile: cfg.controlProfile || 'auto',
+            shellTheme: cfg.shellTheme || 'auto',
             hidden: Boolean(cfg.hidden),
           }
         })

@@ -12,11 +12,16 @@ import {
   FolderOpen,
   Gauge,
   WifiOff,
+  Gamepad2,
+  Volume2,
+  VolumeX,
+  Loader2,
 } from 'lucide-vue-next'
 import { getCoreForGame, SYSTEMS, WEBGL_SHADERS, AVAILABLE_CORES } from '../../services/coreMapper'
-import { getOfflineRomRecord } from '../../services/offlineRomService'
+import { getOfflineRomRecord, formatBytes } from '../../services/offlineRomService'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useLobbyStore } from '../../stores/lobbyStore'
+import ConsoleShell from './ConsoleShell.vue'
 
 const props = defineProps({
   game: { type: Object, required: true },
@@ -30,10 +35,27 @@ const iframeRef = ref(null)
 const showSettings = ref(false)
 const reloadCounter = ref(0)
 const hasQuickSave = ref(false)
+const isMuted = ref(false)
 const toastMsg = ref('')
 let toastTimer = null
 
+// Estado de la Pantalla de Carga Personalizada
 const readyToMount = ref(false)
+const isBooting = ref(true)
+const showSkipBootBtn = ref(false)
+const loadPercent = ref(5)
+const loadStage = ref('Conectando con tu bóveda...')
+const loadDetail = ref('')
+let skipTimer = null
+
+const TIPS = [
+  'Usa el botón Guardar arriba para sincronizar tu partida en Firebase.',
+  'En Ajustes puedes cambiar entre Carcasa Atlas, Controles EmulatorJS o Pantalla Limpia.',
+  'Guarda hasta 3 juegos en tu Bóveda Offline para jugar sin internet.',
+  'Gira el teléfono en horizontal para jugar con cruceta y botones a los costados.',
+]
+const randomTip = ref(TIPS[Math.floor(Math.random() * TIPS.length)])
+
 const usingOfflineCache = ref(false)
 const resolvedRomUrl = ref('')
 const resolvedBiosUrl = ref('')
@@ -45,6 +67,22 @@ const activeVsync = ref(props.game.vsync || library.emuPrefs.vsync || 'disabled'
 
 const systemLabel = computed(() => SYSTEMS[props.game.system]?.label || props.game.system)
 const prefs = computed(() => library.emuPrefs)
+
+// Modo de control efectivo: en móvil activa Carcasa Atlas por defecto; en PC usa pantalla limpia (teclado/mando) salvo que el usuario active la carcasa
+const effectiveControlMode = computed(() => {
+  if (prefs.value.controlMode && prefs.value.controlMode !== 'auto') {
+    return prefs.value.controlMode
+  }
+  return library.deviceProfile.isTouch ? 'atlas' : 'clean'
+})
+
+const useAtlasShell = computed(() => effectiveControlMode.value === 'atlas')
+
+// Bloquea el menú hamburguesa / ajustes internos de EmulatorJS para jugadores normales
+const hideNativeEjsMenu = computed(() => {
+  if (library.isAdmin && prefs.value.showNativeMenu) return false
+  return true
+})
 
 function toAbsoluteUrl(u) {
   if (!u || u.startsWith('blob:') || /^https?:\/\//i.test(u)) return u
@@ -93,6 +131,15 @@ const iframeHtml = computed(() => {
   const safeDataPath = JSON.stringify(dataPath.value)
   const safeNetplay = JSON.stringify(lobby.netplayServerUrl || '')
   const safeGameId = JSON.stringify(numericGameId.value)
+  const hideMenu = hideNativeEjsMenu.value
+  const hideNativePad = effectiveControlMode.value !== 'native'
+
+  const menuHideCss = hideMenu
+    ? `.ejs_menu_bar, .ejs_menu_button, .ejs_context_menu, .ejs_settings_parent, .ejs_cheat_parent { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
+    : ''
+  const padHideCss = hideNativePad
+    ? `.ejs_virtualGamepad_parent, .ejs_virtualGamepad_button, .ejs_dpad_main, .ejs_virtualGamepad_left, .ejs_virtualGamepad_right { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
+    : ''
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -101,6 +148,8 @@ const iframeHtml = computed(() => {
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <style>
     html, body, #game { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+    ${menuHideCss}
+    ${padHideCss}
   </style>
 </head>
 <body>
@@ -134,19 +183,71 @@ const iframeHtml = computed(() => {
       window.EJS_startOnLoaded = true;
       window.EJS_threads = false;
       window.EJS_AdUrl = '';
+      window.EJS_disableDatabases = false;
       window.EJS_defaultOptions = {
         shader: ${safeShader},
         vsync: ${safeVsync},
         'save-state-location': 'browser'
       };
 
+      ${
+        hideMenu
+          ? `window.EJS_Buttons = {
+        playPause: false,
+        restart: false,
+        mute: false,
+        settings: false,
+        fullscreen: false,
+        saveState: false,
+        loadState: false,
+        screenRecord: false,
+        gamepad: false,
+        cheat: false,
+        volume: false,
+        saveSavFiles: false,
+        loadSavFiles: false,
+        quickSave: false,
+        quickLoad: false,
+        screenshot: false,
+        cacheManager: false,
+        exitEmulation: false
+      };`
+          : ''
+      }
+
+      window.EJS_ready = function () {
+        window.parent.postMessage({ type: 'ejs-ready' }, '*');
+      };
+
+      window.EJS_onGameStart = function () {
+        window.parent.postMessage({ type: 'ejs-started' }, '*');
+      };
+
       window.addEventListener('message', async (ev) => {
         const emu = window.EJS_emulator;
+        if (!ev.data) return;
+
+        // Entrada de controles personalizados desde ConsoleShell.vue
+        if (ev.data.type === 'ejs-input') {
+          if (emu && emu.gameManager && typeof emu.gameManager.simulateInput === 'function') {
+            emu.gameManager.simulateInput(0, ev.data.index, ev.data.pressed ? 1 : 0);
+          }
+          return;
+        }
+
+        if (ev.data.type === 'ejs-mute') {
+          if (emu && typeof emu.setVolume === 'function') {
+            emu.setVolume(ev.data.muted ? 0 : 1);
+          }
+          return;
+        }
+
         if (!emu || !emu.gameManager) {
           window.parent.postMessage({ type: 'ejs-toast', text: 'Espera a que inicie el juego para guardar' }, '*');
           return;
         }
-        if (ev.data?.type === 'ejs-quick-save') {
+
+        if (ev.data.type === 'ejs-quick-save') {
           try {
             const raw = await emu.gameManager.getState();
             const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
@@ -155,7 +256,7 @@ const iframeHtml = computed(() => {
             window.parent.postMessage({ type: 'ejs-toast', text: 'Este núcleo no permitió guardar estado' }, '*');
           }
         }
-        if (ev.data?.type === 'ejs-quick-load' && ev.data.state) {
+        if (ev.data.type === 'ejs-quick-load' && ev.data.state) {
           try {
             const bytes = ev.data.state instanceof Uint8Array ? ev.data.state : new Uint8Array(ev.data.state);
             emu.gameManager.loadState(bytes);
@@ -166,10 +267,12 @@ const iframeHtml = computed(() => {
         }
       });
 
+      window.parent.postMessage({ type: 'ejs-loading-core' }, '*');
       const loader = document.createElement('script');
       loader.src = ${safeDataPath} + 'loader.js';
       loader.onerror = () => {
         window.parent.postMessage({ type: 'ejs-toast', text: 'No se pudo cargar EmulatorJS (revisa conexión)' }, '*');
+        window.parent.postMessage({ type: 'ejs-started' }, '*');
       };
       document.body.appendChild(loader);
     })();
@@ -182,6 +285,15 @@ function showToast(text) {
   toastMsg.value = text
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (toastMsg.value = ''), 2800)
+}
+
+function forwardShellInput({ index, pressed }) {
+  iframeRef.value?.contentWindow?.postMessage({ type: 'ejs-input', index, pressed }, '*')
+}
+
+function toggleMute() {
+  isMuted.value = !isMuted.value
+  iframeRef.value?.contentWindow?.postMessage({ type: 'ejs-mute', muted: isMuted.value }, '*')
 }
 
 function triggerQuickSave() {
@@ -201,20 +313,71 @@ async function triggerQuickLoad() {
 }
 
 async function handleIframeMessage(ev) {
-  if (ev.data?.type === 'ejs-save-data' && ev.data.state) {
+  if (!ev.data) return
+  if (ev.data.type === 'ejs-loading-core') {
+    loadStage.value = `Cargando motor ${activeCore.value}...`
+    loadPercent.value = Math.max(loadPercent.value, 85)
+  } else if (ev.data.type === 'ejs-ready' || ev.data.type === 'ejs-started') {
+    loadPercent.value = 100
+    loadStage.value = '¡Listo!'
+    setTimeout(() => {
+      isBooting.value = false
+    }, 220)
+  } else if (ev.data.type === 'ejs-save-data' && ev.data.state) {
     const res = await library.saveGameQuickState(props.game.id, ev.data.state)
     hasQuickSave.value = true
     showToast(res.note)
-  } else if (ev.data?.type === 'ejs-toast' && ev.data.text) {
+  } else if (ev.data.type === 'ejs-toast' && ev.data.text) {
     showToast(ev.data.text)
   }
 }
 
+async function prefetchRomWithProgress(url) {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+
+  const total = Number(res.headers.get('content-length')) || props.game.sizeBytes || 0
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const blob = await res.blob()
+    loadPercent.value = 78
+    return URL.createObjectURL(blob)
+  }
+
+  const reader = res.body.getReader()
+  const chunks = []
+  let received = 0
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    chunks.push(value)
+    received += value.byteLength
+    if (total > 0) {
+      const ratio = Math.min(1, received / total)
+      loadPercent.value = Math.round(12 + ratio * 66)
+      loadDetail.value = `${formatBytes(received)} / ${formatBytes(total)}`
+    } else {
+      loadPercent.value = Math.min(76, loadPercent.value + 4)
+      loadDetail.value = formatBytes(received)
+    }
+  }
+
+  const blob = new Blob(chunks, { type: 'application/octet-stream' })
+  return URL.createObjectURL(blob)
+}
+
 onMounted(async () => {
   window.addEventListener('message', handleIframeMessage)
+  skipTimer = setTimeout(() => {
+    showSkipBootBtn.value = true
+  }, 5500)
 
+  // 1. Revisar Bóveda Offline primero
   const offlineRec = await getOfflineRomRecord(props.game.id).catch(() => null)
   if (offlineRec?.romBlob) {
+    loadStage.value = 'Leyendo desde Bóveda Offline...'
+    loadPercent.value = 75
+    loadDetail.value = formatBytes(offlineRec.sizeBytes)
     const romObjUrl = URL.createObjectURL(offlineRec.romBlob)
     createdBlobUrls.push(romObjUrl)
     resolvedRomUrl.value = romObjUrl
@@ -224,10 +387,27 @@ onMounted(async () => {
       resolvedBiosUrl.value = biosObjUrl
     }
     usingOfflineCache.value = true
-  } else {
+  } else if (props.game.isLocal || props.game.romUrl.startsWith('blob:')) {
+    loadStage.value = 'Preparando ROM local...'
+    loadPercent.value = 75
     resolvedRomUrl.value = props.game.romUrl
     resolvedBiosUrl.value = props.game.biosUrl || ''
+  } else {
+    // Descarga con barra de progreso real antes de montar el emulador
+    loadStage.value = 'Descargando ROM desde la nube...'
+    loadPercent.value = 12
+    try {
+      const blobUrl = await prefetchRomWithProgress(props.game.romUrl)
+      createdBlobUrls.push(blobUrl)
+      resolvedRomUrl.value = blobUrl
+    } catch {
+      resolvedRomUrl.value = props.game.romUrl
+    }
+    resolvedBiosUrl.value = props.game.biosUrl || ''
   }
+
+  loadStage.value = `Iniciando núcleo ${activeCore.value}...`
+  loadPercent.value = 82
 
   const existing = await library.loadBestQuickState(props.game.id).catch(() => null)
   hasQuickSave.value = Boolean(existing?.state)
@@ -237,6 +417,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('message', handleIframeMessage)
   clearTimeout(toastTimer)
+  clearTimeout(skipTimer)
   for (const u of createdBlobUrls) URL.revokeObjectURL(u)
 })
 
@@ -246,15 +427,30 @@ function cycleCrtOverlay() {
   library.updateEmuPrefs({ crtOverlay: next })
 }
 
+function setControlMode(mode) {
+  library.updateEmuPrefs({ controlMode: mode })
+  isBooting.value = true
+  loadStage.value = 'Aplicando controles...'
+  loadPercent.value = 80
+  reloadCounter.value++
+}
+
+function toggleNativeMenuForAdmin(enabled) {
+  library.updateEmuPrefs({ showNativeMenu: enabled })
+  reloadCounter.value++
+}
+
 function setVsync(mode) {
   activeVsync.value = mode
   library.updateEmuPrefs({ vsync: mode })
+  isBooting.value = true
   reloadCounter.value++
 }
 
 function applyWebGLShader(shaderId) {
   activeShader.value = shaderId
   library.updateEmuPrefs({ shader: shaderId })
+  isBooting.value = true
   reloadCounter.value++
 }
 
@@ -263,10 +459,14 @@ function switchCore(coreId) {
   if (library.isAdmin) {
     library.saveGameAsAdmin(props.game, { core: coreId }).catch(() => {})
   }
+  isBooting.value = true
   reloadCounter.value++
 }
 
 function restartEmulator() {
+  isBooting.value = true
+  loadStage.value = 'Reiniciando consola...'
+  loadPercent.value = 70
   reloadCounter.value++
 }
 
@@ -287,7 +487,8 @@ const crtLabel = computed(() => {
 
 <template>
   <div ref="containerRef" class="fixed inset-0 z-50 flex flex-col bg-black">
-    <header class="relative z-20 flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950/95 px-2.5 sm:px-4 py-2">
+    <!-- Barra superior limpia de AtlasProyect (reemplaza el menú interno de EmulatorJS) -->
+    <header class="relative z-30 flex items-center justify-between gap-1.5 border-b border-zinc-800 bg-zinc-950/95 px-2.5 sm:px-4 py-2">
       <div class="flex items-center gap-2 min-w-0">
         <span class="flex h-2.5 w-2.5 rounded-full bg-cyan-400 animate-pulse shrink-0"></span>
         <div class="truncate">
@@ -310,8 +511,8 @@ const crtLabel = computed(() => {
       <div class="flex items-center gap-1.5 shrink-0">
         <button
           @click="triggerQuickSave"
-          class="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition cursor-pointer"
-          title="Guardar partida (sincroniza con Firebase si estás logueado)"
+          class="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition cursor-pointer"
+          title="Guardar partida"
         >
           <Save class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">Guardar</span>
@@ -320,15 +521,24 @@ const crtLabel = computed(() => {
         <button
           @click="triggerQuickLoad"
           :class="[
-            'flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer',
+            'flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold transition cursor-pointer',
             hasQuickSave
               ? 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
               : 'border-zinc-800 bg-zinc-900 text-zinc-500',
           ]"
-          title="Cargar última partida guardada (local o nube)"
+          title="Cargar última partida"
         >
           <FolderOpen class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">Cargar</span>
+        </button>
+
+        <button
+          @click="toggleMute"
+          class="rounded-lg border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-300 hover:text-white cursor-pointer"
+          :title="isMuted ? 'Activar sonido' : 'Silenciar'"
+        >
+          <VolumeX v-if="isMuted" class="w-4 h-4 text-rose-400" />
+          <Volume2 v-else class="w-4 h-4 text-cyan-400" />
         </button>
 
         <button
@@ -346,11 +556,12 @@ const crtLabel = computed(() => {
         <button
           @click="showSettings = !showSettings"
           :class="[
-            'flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer',
+            'flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold transition cursor-pointer',
             showSettings
               ? 'border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200'
               : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800',
           ]"
+          title="Ajustes de consola y controles"
         >
           <SlidersHorizontal class="w-3.5 h-3.5" />
           <span class="hidden md:inline">Ajustes</span>
@@ -381,40 +592,187 @@ const crtLabel = computed(() => {
       {{ toastMsg }}
     </div>
 
-    <div class="relative flex-1 flex items-center justify-center bg-zinc-950 overflow-hidden p-0 sm:p-2">
-      <div
-        :class="[
-          'relative h-full bg-black overflow-hidden transition-all duration-300',
-          prefs.aspectRatio === '4:3'
-            ? 'w-full sm:w-auto sm:aspect-[4/3] max-w-full rounded-none sm:rounded-2xl'
-            : 'w-full',
-          prefs.aspectRatio === '4:3' && prefs.bezel ? 'sm:arcade-bezel' : '',
-        ]"
+    <!-- ÁREA DE JUEGO -->
+    <div class="relative flex-1 min-h-0 flex items-center justify-center bg-zinc-950 overflow-hidden">
+      <!-- MODO CARCASA ATLASPROYECT -->
+      <ConsoleShell
+        v-if="useAtlasShell"
+        :game="game"
+        :spacing="prefs.buttonSpacing || 'wide'"
+        :haptics="prefs.haptics !== false"
+        :show-controls="true"
+        @input="forwardShellInput"
       >
-        <iframe
-          v-if="readyToMount"
-          ref="iframeRef"
-          :key="reloadCounter"
-          :srcdoc="iframeHtml"
-          class="h-full w-full border-0"
-          allow="autoplay; fullscreen; gamepad"
-        ></iframe>
+        <div
+          :class="[
+            'relative h-full bg-black overflow-hidden',
+            prefs.aspectRatio === '4:3' ? 'w-full sm:w-auto sm:aspect-[4/3] max-w-full' : 'w-full',
+          ]"
+        >
+          <iframe
+            v-if="readyToMount"
+            ref="iframeRef"
+            :key="reloadCounter"
+            :srcdoc="iframeHtml"
+            class="h-full w-full border-0"
+            allow="autoplay; fullscreen; gamepad"
+          ></iframe>
+          <div v-if="prefs.crtOverlay === 'light'" class="pointer-events-none absolute inset-0 crt-scanlines-light crt-vignette"></div>
+          <div v-if="prefs.crtOverlay === 'strong'" class="pointer-events-none absolute inset-0 crt-scanlines-strong crt-vignette"></div>
+        </div>
+      </ConsoleShell>
 
-        <div v-if="prefs.crtOverlay === 'light'" class="pointer-events-none absolute inset-0 crt-scanlines-light crt-vignette"></div>
-        <div v-if="prefs.crtOverlay === 'strong'" class="pointer-events-none absolute inset-0 crt-scanlines-strong crt-vignette"></div>
+      <!-- MODO CLÁSICO EMULATORJS O PANTALLA LIMPIA -->
+      <div v-else class="relative h-full w-full flex items-center justify-center p-0 sm:p-2">
+        <div
+          :class="[
+            'relative h-full bg-black overflow-hidden transition-all duration-300',
+            prefs.aspectRatio === '4:3'
+              ? 'w-full sm:w-auto sm:aspect-[4/3] max-w-full rounded-none sm:rounded-2xl'
+              : 'w-full',
+            prefs.aspectRatio === '4:3' && prefs.bezel ? 'sm:arcade-bezel' : '',
+          ]"
+        >
+          <iframe
+            v-if="readyToMount"
+            ref="iframeRef"
+            :key="reloadCounter"
+            :srcdoc="iframeHtml"
+            class="h-full w-full border-0"
+            allow="autoplay; fullscreen; gamepad"
+          ></iframe>
+          <div v-if="prefs.crtOverlay === 'light'" class="pointer-events-none absolute inset-0 crt-scanlines-light crt-vignette"></div>
+          <div v-if="prefs.crtOverlay === 'strong'" class="pointer-events-none absolute inset-0 crt-scanlines-strong crt-vignette"></div>
+        </div>
       </div>
 
+      <!-- PANTALLA DE CARGA PERSONALIZADA (reemplaza la pantalla negra inicial) -->
+      <transition name="fade">
+        <div
+          v-if="isBooting"
+          class="absolute inset-0 z-20 flex flex-col items-center justify-center bg-zinc-950/95 p-6 text-center backdrop-blur-md"
+        >
+          <div
+            v-if="game.cover"
+            class="pointer-events-none absolute inset-0 opacity-20 bg-cover bg-center blur-xl scale-110"
+            :style="{ backgroundImage: `url(${game.cover})` }"
+          ></div>
+
+          <div class="relative z-10 flex flex-col items-center max-w-sm w-full space-y-5">
+            <!-- Carátula o ícono con anillo giratorio -->
+            <div class="relative">
+              <div class="h-36 w-28 overflow-hidden rounded-2xl border-2 border-cyan-400/50 bg-zinc-900 shadow-2xl shadow-cyan-500/20 flex items-center justify-center">
+                <img v-if="game.cover" :src="game.cover" :alt="game.title" class="h-full w-full object-cover" />
+                <Gamepad2 v-else class="h-12 w-12 text-cyan-400" />
+              </div>
+              <div class="absolute -bottom-3 -right-3 flex h-9 w-9 items-center justify-center rounded-full border border-cyan-400/50 bg-zinc-950 shadow-lg">
+                <Loader2 class="h-5 w-5 text-cyan-400 animate-spin" />
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <span class="inline-block rounded-full border border-cyan-500/30 bg-cyan-500/15 px-3 py-0.5 text-[10px] font-bold uppercase tracking-widest text-cyan-300">
+                {{ systemLabel }}
+              </span>
+              <h3 class="text-xl font-black text-white">{{ game.title }}</h3>
+            </div>
+
+            <!-- Barra de progreso real -->
+            <div class="w-full space-y-2">
+              <div class="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800 border border-zinc-700">
+                <div
+                  class="h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-400 to-fuchsia-500 transition-all duration-300"
+                  :style="{ width: `${loadPercent}%` }"
+                ></div>
+              </div>
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-cyan-300">{{ loadStage }}</span>
+                <span class="font-mono text-zinc-400">{{ loadDetail || `${loadPercent}%` }}</span>
+              </div>
+            </div>
+
+            <p class="rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 text-[11px] text-zinc-400 leading-relaxed">
+              💡 {{ randomTip }}
+            </p>
+
+            <button
+              v-if="showSkipBootBtn"
+              @click="isBooting = false"
+              class="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:border-cyan-400 hover:text-cyan-300 transition cursor-pointer"
+            >
+              Mostrar pantalla del juego ahora
+            </button>
+          </div>
+        </div>
+      </transition>
+
+      <!-- PANEL DE AJUSTES DE CABINA -->
       <aside
         v-if="showSettings"
         class="absolute top-2 right-2 bottom-2 z-30 w-80 max-w-[92vw] overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950/95 p-4 backdrop-blur-xl shadow-2xl space-y-5"
       >
         <div class="flex items-center justify-between border-b border-zinc-800 pb-2.5">
           <h3 class="text-sm font-bold text-white flex items-center gap-2">
-            <SlidersHorizontal class="h-4 w-4 text-cyan-400" /> Ajustes de Cabina
+            <SlidersHorizontal class="h-4 w-4 text-cyan-400" /> Ajustes de Consola
           </h3>
           <button @click="showSettings = false" class="text-zinc-400 hover:text-white cursor-pointer">
             <X class="h-4 w-4" />
           </button>
+        </div>
+
+        <!-- Modo de Controles / Carcasa -->
+        <div class="space-y-2">
+          <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <Gamepad2 class="h-3.5 w-3.5 text-cyan-400" /> Controles y Carcasa
+          </label>
+          <div class="grid grid-cols-1 gap-1.5">
+            <button
+              v-for="opt in [
+                { id: 'atlas', label: 'Carcasa AtlasProyect', desc: 'Botones separados adaptados a la consola' },
+                { id: 'native', label: 'Controles Clásicos EmulatorJS', desc: 'Overlay táctil original del emulador' },
+                { id: 'clean', label: 'Solo Pantalla (Mando / Teclado)', desc: 'Sin botones táctiles en pantalla' },
+              ]"
+              :key="opt.id"
+              @click="setControlMode(opt.id)"
+              :class="[
+                'w-full rounded-xl border p-2 text-left transition cursor-pointer',
+                effectiveControlMode === opt.id ? 'border-cyan-400 bg-cyan-500/15' : 'border-zinc-800 bg-zinc-900/70',
+              ]"
+            >
+              <p class="text-xs font-bold text-white">{{ opt.label }}</p>
+              <p class="text-[11px] text-zinc-400">{{ opt.desc }}</p>
+            </button>
+          </div>
+
+          <div v-if="useAtlasShell" class="space-y-1.5 pt-1">
+            <div class="flex items-center justify-between rounded-lg bg-zinc-900 px-3 py-2 text-xs text-zinc-300">
+              <span>Separación botones</span>
+              <div class="flex gap-1">
+                <button
+                  @click="library.updateEmuPrefs({ buttonSpacing: 'normal' })"
+                  :class="['rounded px-2 py-0.5 text-[11px] font-bold cursor-pointer', prefs.buttonSpacing === 'normal' ? 'bg-cyan-400 text-zinc-950' : 'bg-zinc-800 text-zinc-400']"
+                >
+                  Normal
+                </button>
+                <button
+                  @click="library.updateEmuPrefs({ buttonSpacing: 'wide' })"
+                  :class="['rounded px-2 py-0.5 text-[11px] font-bold cursor-pointer', prefs.buttonSpacing !== 'normal' ? 'bg-cyan-400 text-zinc-950' : 'bg-zinc-800 text-zinc-400']"
+                >
+                  Amplia
+                </button>
+              </div>
+            </div>
+
+            <label class="flex items-center justify-between rounded-lg bg-zinc-900 px-3 py-2 text-xs text-zinc-300 cursor-pointer">
+              <span>Vibración táctil suave</span>
+              <input
+                type="checkbox"
+                :checked="prefs.haptics !== false"
+                @change="library.updateEmuPrefs({ haptics: $event.target.checked })"
+                class="accent-cyan-400"
+              />
+            </label>
+          </div>
         </div>
 
         <div class="space-y-2">
@@ -451,15 +809,6 @@ const crtLabel = computed(() => {
               Completa
             </button>
           </div>
-          <label class="flex items-center justify-between rounded-lg bg-zinc-900 px-3 py-2 text-xs text-zinc-300 cursor-pointer">
-            <span>Marco neón arcade (4:3)</span>
-            <input
-              type="checkbox"
-              :checked="prefs.bezel"
-              @change="library.updateEmuPrefs({ bezel: $event.target.checked })"
-              class="accent-cyan-400"
-            />
-          </label>
         </div>
 
         <div class="space-y-2">
@@ -479,8 +828,19 @@ const crtLabel = computed(() => {
           </div>
         </div>
 
+        <!-- Controles avanzados SOLO para Admin o ROMs locales -->
         <div v-if="library.isAdmin || game.isLocal" class="space-y-4 border-t border-amber-500/30 pt-3">
           <p class="text-[10px] font-bold uppercase tracking-wider text-amber-300">Controles de Administrador</p>
+
+          <label v-if="library.isAdmin" class="flex items-center justify-between rounded-lg bg-zinc-900 px-3 py-2 text-xs text-zinc-300 cursor-pointer">
+            <span>Menú interno EmulatorJS</span>
+            <input
+              type="checkbox"
+              :checked="Boolean(prefs.showNativeMenu)"
+              @change="toggleNativeMenuForAdmin($event.target.checked)"
+              class="accent-amber-400"
+            />
+          </label>
 
           <div class="space-y-2">
             <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">

@@ -19,6 +19,9 @@ import {
   UserCheck,
   UserX,
   Mail,
+  Radio,
+  Gamepad2,
+  Clock,
 } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
@@ -27,7 +30,7 @@ const emit = defineEmits(['close'])
 const library = useLibraryStore()
 const auth = useAuthStore()
 
-const activeTab = ref('users') // 'users' | 'sources' | 'keys' | 'stats'
+const activeTab = ref('live') // 'live' | 'users' | 'sources' | 'keys' | 'stats'
 const keyInput = ref('')
 const selectedWorkerForKey = ref('')
 const checking = ref(false)
@@ -49,6 +52,23 @@ const newSource = reactive({
   tag: '',
   saveGlobally: true,
 })
+
+function formatLastSeen(ts) {
+  if (!ts) return 'Sin registro'
+  const diffSec = Math.max(0, Math.floor((Date.now() - Number(ts)) / 1000))
+  if (diffSec < 60) return 'Hace un momento'
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `Hace ${diffMin} min`
+  const diffHours = Math.floor(diffMin / 60)
+  if (diffHours < 24) return `Hace ${diffHours} h`
+  const d = new Date(Number(ts))
+  return d.toLocaleString('es-CL', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
 
 async function handleInviteEmail() {
   if (!inviteForm.email.trim()) return
@@ -154,7 +174,7 @@ async function copySourceUrl(url) {
             Panel Administrador — AtlasProyect
           </h2>
           <p class="text-[11px] text-zinc-400">
-            Control de acceso por correo, múltiples Workers R2 / JSON y edición global.
+            Lobby en vivo, aprobación por correo, múltiples Workers R2 y claves.
           </p>
         </div>
         <button @click="emit('close')" class="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer">
@@ -163,42 +183,142 @@ async function copySourceUrl(url) {
       </div>
 
       <!-- Pestañas -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-zinc-900 p-1 text-xs">
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 rounded-xl bg-zinc-900 p-1 text-xs">
+        <button
+          @click="activeTab = 'live'"
+          :class="['rounded-lg py-2 font-bold transition cursor-pointer flex items-center justify-center gap-1', activeTab === 'live' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
+        >
+          <Radio class="h-3.5 w-3.5" /> En Vivo
+          <span class="rounded-full bg-emerald-500/25 px-1.5 text-[10px] font-black text-emerald-300">
+            {{ auth.onlineUsers.length }}
+          </span>
+        </button>
+
         <button
           @click="activeTab = 'users'"
-          :class="['relative rounded-lg py-2 font-bold transition cursor-pointer flex items-center justify-center gap-1', activeTab === 'users' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
+          :class="['rounded-lg py-2 font-bold transition cursor-pointer flex items-center justify-center gap-1', activeTab === 'users' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
         >
           <Users class="h-3.5 w-3.5" /> Usuarios
           <span
             v-if="auth.pendingRequests.length"
-            class="rounded-full bg-red-500 px-1.5 py-0.2 text-[10px] font-black text-white"
+            class="rounded-full bg-red-500 px-1.5 text-[10px] font-black text-white"
           >
             {{ auth.pendingRequests.length }}
           </span>
         </button>
+
         <button
           @click="activeTab = 'sources'"
           :class="['rounded-lg py-2 font-bold transition cursor-pointer', activeTab === 'sources' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
         >
-          Fuentes R2 ({{ library.allSources.length }})
+          Fuentes ({{ library.allSources.length }})
         </button>
+
         <button
           @click="activeTab = 'keys'"
           :class="['rounded-lg py-2 font-bold transition cursor-pointer', activeTab === 'keys' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
         >
-          Clave R2 ({{ library.workerAdminUnlocked ? 'ON' : 'OFF' }})
+          Clave R2
         </button>
+
         <button
           @click="activeTab = 'stats'"
-          :class="['rounded-lg py-2 font-bold transition cursor-pointer', activeTab === 'stats' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
+          :class="['col-span-2 sm:col-span-1 rounded-lg py-2 font-bold transition cursor-pointer', activeTab === 'stats' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
         >
           Resumen
         </button>
       </div>
 
+      <!-- TAB 0: LOBBY EN VIVO (USUARIOS ACTIVOS + ÚLTIMA CONEXIÓN) -->
+      <div v-if="activeTab === 'live'" class="space-y-4">
+        <div class="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
+          <div class="flex items-center gap-2.5">
+            <span class="relative flex h-3 w-3">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-3 w-3 bg-emerald-400"></span>
+            </span>
+            <div>
+              <p class="text-xs font-bold text-white">
+                {{ auth.onlineUsers.length }} conectado(s) ahora mismo
+              </p>
+              <p class="text-[11px] text-emerald-200/80">
+                Actualización en tiempo real vía Firebase Presence
+              </p>
+            </div>
+          </div>
+          <span class="text-xs font-mono text-zinc-400">{{ auth.presenceList.length }} registrados</span>
+        </div>
+
+        <div v-if="!auth.presenceList.length" class="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
+          Todavía no hay actividad registrada. Recuerda publicar las reglas actualizadas de <code class="text-zinc-300">presence</code> en Firebase Realtime Database.
+        </div>
+
+        <div v-else class="space-y-2">
+          <div
+            v-for="p in auth.presenceList"
+            :key="p.uid"
+            :class="[
+              'flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border p-3',
+              p.online ? 'border-emerald-500/30 bg-zinc-900/90' : 'border-zinc-800/80 bg-zinc-900/40',
+            ]"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="relative shrink-0">
+                <img
+                  v-if="p.photoURL"
+                  :src="p.photoURL"
+                  :alt="p.displayName"
+                  class="h-9 w-9 rounded-full object-cover border border-zinc-700"
+                />
+                <div v-else class="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-800 font-black text-xs text-zinc-200">
+                  {{ (p.displayName || '?').charAt(0).toUpperCase() }}
+                </div>
+                <span
+                  :class="[
+                    'absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-zinc-950',
+                    p.online ? 'bg-emerald-400' : 'bg-zinc-600',
+                  ]"
+                ></span>
+              </div>
+
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <p class="truncate text-xs font-bold text-white">{{ p.displayName }}</p>
+                  <span class="rounded bg-zinc-800 px-1.5 py-0.2 text-[9px] font-bold uppercase text-zinc-400">
+                    {{ p.role === 'admin' ? 'Admin' : 'Jugador' }}
+                  </span>
+                </div>
+                <p class="truncate text-[11px] text-zinc-400">{{ p.email }}</p>
+                <p v-if="p.device" class="text-[10px] text-zinc-500">{{ p.device }}</p>
+              </div>
+            </div>
+
+            <div class="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+              <span
+                v-if="p.online && p.currentGame"
+                class="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-300"
+              >
+                <Gamepad2 class="h-3.5 w-3.5" /> {{ p.currentGame.title }}
+              </span>
+              <span
+                v-else-if="p.online"
+                class="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
+              >
+                En el catálogo
+              </span>
+              <span
+                v-else
+                class="inline-flex items-center gap-1 text-[11px] text-zinc-400"
+              >
+                <Clock class="h-3 w-3 text-zinc-500" /> {{ formatLastSeen(p.lastSeen) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- TAB 1: USUARIOS, SOLICITUDES Y CORREOS PERMITIDOS -->
       <div v-if="activeTab === 'users'" class="space-y-5">
-        <!-- Pre-autorizar / Invitar correo -->
         <form @submit.prevent="handleInviteEmail" class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <p class="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
@@ -291,8 +411,18 @@ async function copySourceUrl(url) {
             class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2"
           >
             <div class="min-w-0">
-              <p class="text-xs font-bold text-white truncate">{{ u.displayName }}</p>
-              <p class="text-[11px] text-zinc-400 truncate">{{ u.email }}</p>
+              <div class="flex items-center gap-2">
+                <span
+                  :class="['h-2 w-2 rounded-full shrink-0', auth.presenceByUid[u.uid]?.online ? 'bg-emerald-400' : 'bg-zinc-600']"
+                ></span>
+                <p class="text-xs font-bold text-white truncate">{{ u.displayName }}</p>
+              </div>
+              <p class="text-[11px] text-zinc-400 truncate">
+                {{ u.email }} ·
+                <span class="text-zinc-500">
+                  {{ auth.presenceByUid[u.uid]?.online ? 'En línea' : formatLastSeen(auth.presenceByUid[u.uid]?.lastSeen) }}
+                </span>
+              </p>
             </div>
             <button
               @click="handleReject(u)"
@@ -303,7 +433,7 @@ async function copySourceUrl(url) {
           </div>
         </div>
 
-        <!-- Correos Pre-autorizados (Whitelist) -->
+        <!-- Correos Pre-autorizados -->
         <div v-if="auth.allowedEmails.length" class="space-y-2 pt-2 border-t border-zinc-800">
           <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
             <Mail class="h-3.5 w-3.5 text-cyan-400" /> Correos Pre-autorizados ({{ auth.allowedEmails.length }})
@@ -473,10 +603,10 @@ async function copySourceUrl(url) {
         </div>
       </div>
 
-      <!-- TAB 3: CLAVE ADMIN_KEY PARA EDITAR FICHAS Y SUBIR COVERS A R2 -->
+      <!-- TAB 3: CLAVE R2 -->
       <div v-if="activeTab === 'keys'" class="space-y-4">
         <p class="text-xs text-zinc-400 leading-relaxed">
-          Desbloquea la escritura directa en tus buckets de Cloudflare R2 para subir carátulas WebP y fijar núcleos/VSync globalmente.
+          Desbloquea la escritura directa en tus buckets de Cloudflare R2 para subir carátulas WebP y fijar núcleos, botones de carcasa y VSync globalmente.
         </p>
 
         <form @submit.prevent="handleUnlockKey" class="space-y-3">
@@ -526,12 +656,12 @@ async function copySourceUrl(url) {
       <div v-if="activeTab === 'stats'" class="space-y-4">
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
           <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-            <p class="text-xl font-black text-amber-300">{{ auth.pendingRequests.length }}</p>
-            <p class="text-[11px] text-zinc-400">Pendientes</p>
+            <p class="text-xl font-black text-emerald-400">{{ auth.onlineUsers.length }}</p>
+            <p class="text-[11px] text-zinc-400">En línea</p>
           </div>
           <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-            <p class="text-xl font-black text-emerald-400">{{ auth.approvedPlayers.length }}</p>
-            <p class="text-[11px] text-zinc-400">Jugadores</p>
+            <p class="text-xl font-black text-amber-300">{{ auth.pendingRequests.length }}</p>
+            <p class="text-[11px] text-zinc-400">Pendientes</p>
           </div>
           <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
             <p class="text-xl font-black text-cyan-300">{{ library.enabledSources.length }}</p>

@@ -49,6 +49,10 @@ const DEFAULT_EMU_PREFS = {
   bezel: true,
   vsync: 'disabled',
   dataSource: 'cdn',
+  controlMode: 'auto', // 'auto' | 'atlas' (Carcasa) | 'native' (EmulatorJS) | 'clean' (Solo pantalla)
+  buttonSpacing: 'wide', // 'normal' | 'wide'
+  haptics: true,
+  showNativeMenu: false, // Solo modificable por Admin
 }
 
 function safeParse(key, fallback, storage = localStorage) {
@@ -610,10 +614,12 @@ export const useLibraryStore = defineStore('library', () => {
     recentIds.value = [game.id, ...recentIds.value.filter((id) => id !== game.id)].slice(0, 12)
     localStorage.setItem(STORAGE_RECENT, JSON.stringify(recentIds.value))
     persistUserListsToCloud()
+    auth.reportPlayingGame(game)
   }
 
   function closeGame() {
     activeGameId.value = null
+    auth.reportPlayingGame(null)
     refreshOfflineStatus()
   }
 

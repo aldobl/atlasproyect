@@ -1,6 +1,8 @@
 import { initializeApp, getApps } from 'firebase/app'
 import {
   getAuth,
+  setPersistence,
+  browserLocalPersistence,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithEmailAndPassword,
@@ -9,7 +11,17 @@ import {
   signOut,
   onAuthStateChanged,
 } from 'firebase/auth'
-import { getDatabase, ref as dbRef, get, set, update, remove, onValue } from 'firebase/database'
+import {
+  getDatabase,
+  ref as dbRef,
+  get,
+  set,
+  update,
+  remove,
+  onValue,
+  onDisconnect,
+  serverTimestamp,
+} from 'firebase/database'
 import { firebaseConfig, isFirebaseConfigured } from '../config/firebaseConfig'
 
 let appInstance = null
@@ -22,6 +34,8 @@ export function ensureFirebase() {
     appInstance = getApps().length ? getApps()[0] : initializeApp(firebaseConfig)
     authInstance = getAuth(appInstance)
     dbInstance = getDatabase(appInstance)
+    // Garantiza persistencia local entre recargas y cierres de navegador/PWA
+    setPersistence(authInstance, browserLocalPersistence).catch(() => {})
   }
   return { ready: true, auth: authInstance, db: dbInstance }
 }
@@ -98,6 +112,104 @@ export async function logoutFirebase() {
   await signOut(auth)
 }
 
+// ---------- PRESENCIA EN VIVO Y ÚLTIMA CONEXIÓN (LOBBY ADMIN) ----------
+let unsubConnected = null
+let activePresenceUid = null
+
+export function startPresenceTracking(userInfo, { role = 'player', device = '' } = {}) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !userInfo?.uid) return () => {}
+
+  stopPresenceTracking(false)
+  activePresenceUid = userInfo.uid
+
+  const presenceRef = dbRef(db, `presence/${userInfo.uid}`)
+  const connectedRef = dbRef(db, '.info/connected')
+
+  unsubConnected = onValue(connectedRef, (snap) => {
+    if (snap.val() !== true) return
+
+    const offlinePayload = {
+      online: false,
+      currentGame: null,
+      lastSeen: serverTimestamp(),
+    }
+
+    onDisconnect(presenceRef)
+      .update(offlinePayload)
+      .then(() => {
+        set(presenceRef, {
+          uid: userInfo.uid,
+          email: (userInfo.email || '').toLowerCase(),
+          displayName: userInfo.displayName || (userInfo.email || '').split('@')[0] || 'Jugador',
+          photoURL: userInfo.photoURL || '',
+          role,
+          device,
+          online: true,
+          currentGame: null,
+          lastSeen: serverTimestamp(),
+        }).catch(() => {})
+      })
+      .catch(() => {})
+  })
+
+  return () => stopPresenceTracking(true)
+}
+
+export async function updatePresenceGame(uid, game = null) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !uid) return
+  try {
+    await update(dbRef(db, `presence/${uid}`), {
+      online: true,
+      currentGame: game
+        ? { id: game.id, title: game.title, system: game.system || 'arcade' }
+        : null,
+      lastSeen: serverTimestamp(),
+    })
+  } catch {}
+}
+
+export async function stopPresenceTracking(markOffline = true) {
+  const { ready, db } = ensureFirebase()
+  if (unsubConnected) {
+    unsubConnected()
+    unsubConnected = null
+  }
+  const uidToClose = activePresenceUid
+  activePresenceUid = null
+  if (markOffline && ready && uidToClose) {
+    try {
+      await update(dbRef(db, `presence/${uidToClose}`), {
+        online: false,
+        currentGame: null,
+        lastSeen: serverTimestamp(),
+      })
+    } catch {}
+  }
+}
+
+export function subscribeAllPresence(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'presence'),
+    (snap) => {
+      const val = snap.val()
+      const list = val ? Object.values(val).filter(Boolean) : []
+      list.sort((a, b) => {
+        if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1
+        return (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0)
+      })
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
 // ---------- CONTROL DE ACCESO: WHITELIST Y SOLICITUDES ----------
 export async function checkEmailPreAuthorized(email) {
   const { ready, db } = ensureFirebase()
@@ -151,7 +263,6 @@ export async function registerUserAccessRecord(fbUser, { status = 'pending', not
   return payload
 }
 
-// Solo Admin: escuchar todos los usuarios y solicitudes en tiempo real
 export function subscribeAllAccessUsers(callback) {
   const { ready, db } = ensureFirebase()
   if (!ready) {
@@ -185,7 +296,6 @@ export async function removeUserAccessRecord(targetUid) {
   await remove(dbRef(db, `access/users/${targetUid}`))
 }
 
-// Solo Admin: gestionar lista de correos pre-autorizados (invitaciones)
 export function subscribeAllowedEmails(callback) {
   const { ready, db } = ensureFirebase()
   if (!ready) {
@@ -220,7 +330,6 @@ export async function addAllowedEmailToCloud(rawEmail, { invitedBy = '', note = 
     addedAt: Date.now(),
   })
 
-  // Si ese correo ya había enviado una solicitud pendiente, aprobarlo automáticamente
   try {
     const usersSnap = await get(dbRef(db, 'access/users'))
     if (usersSnap.exists()) {

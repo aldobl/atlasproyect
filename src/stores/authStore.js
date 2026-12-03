@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { ADMIN_EMAILS, isFirebaseConfigured } from '../config/firebaseConfig'
+import { detectDeviceProfile } from '../services/hardwareService'
 import {
   subscribeAuth,
   loginWithGoogle,
@@ -17,17 +18,22 @@ import {
   subscribeAllowedEmails,
   addAllowedEmailToCloud,
   removeAllowedEmailFromCloud,
+  startPresenceTracking,
+  updatePresenceGame,
+  stopPresenceTracking,
+  subscribeAllPresence,
 } from '../services/firebaseService'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
-  // 'guest' | 'unrequested' | 'pending' | 'approved' | 'rejected' | 'admin'
-  const accessStatus = ref('guest')
+  // 'loading' | 'guest' | 'unrequested' | 'pending' | 'approved' | 'rejected' | 'admin'
+  const accessStatus = ref('loading')
   const accessRecord = ref(null)
 
   // Datos exclusivos del Administrador
   const accessUsers = ref([])
   const allowedEmails = ref([])
+  const presenceList = ref([])
 
   const initialized = ref(false)
   const loading = ref(false)
@@ -42,7 +48,6 @@ export const useAuthStore = defineStore('auth', () => {
   )
   const photoURL = computed(() => user.value?.photoURL || '')
 
-  // SOLO los correos listados en ADMIN_EMAILS tienen rol Administrador
   const isAdmin = computed(() => {
     if (!email.value) return false
     return ADMIN_EMAILS.includes(email.value)
@@ -63,7 +68,22 @@ export const useAuthStore = defineStore('auth', () => {
     accessUsers.value.filter((u) => u.status === 'rejected')
   )
 
+  const onlineUsers = computed(() => presenceList.value.filter((p) => p.online))
+  const presenceByUid = computed(() => {
+    const map = {}
+    for (const p of presenceList.value) {
+      if (p?.uid) map[p.uid] = p
+    }
+    return map
+  })
+
   const roleBadge = computed(() => {
+    if (!initialized.value) {
+      return {
+        label: '...',
+        classes: 'border-zinc-800 bg-zinc-900 text-zinc-500 animate-pulse',
+      }
+    }
     if (!isLoggedIn.value) {
       return {
         label: 'Invitado',
@@ -98,6 +118,7 @@ export const useAuthStore = defineStore('auth', () => {
   let unsubMyAccess = null
   let unsubAllUsers = null
   let unsubAllowed = null
+  let unsubPresence = null
 
   function cleanupSubscriptions() {
     if (unsubMyAccess) {
@@ -112,20 +133,27 @@ export const useAuthStore = defineStore('auth', () => {
       unsubAllowed()
       unsubAllowed = null
     }
+    if (unsubPresence) {
+      unsubPresence()
+      unsubPresence = null
+    }
   }
 
   function initAuth(onAccessChange = null) {
     if (unsubAuth) return
+    const deviceLabel = detectDeviceProfile().label
 
     unsubAuth = subscribeAuth(async (fbUser) => {
       cleanupSubscriptions()
 
       if (!fbUser) {
+        await stopPresenceTracking(true)
         user.value = null
         accessStatus.value = 'guest'
         accessRecord.value = null
         accessUsers.value = []
         allowedEmails.value = []
+        presenceList.value = []
         initialized.value = true
         if (onAccessChange) onAccessChange({ user: null, status: 'guest', canAccess: false })
         return
@@ -145,7 +173,8 @@ export const useAuthStore = defineStore('auth', () => {
         accessRecord.value = { status: 'admin', email: cleanEmail }
         initialized.value = true
 
-        // Registra su propia ficha de admin para referencia si no existe
+        startPresenceTracking(user.value, { role: 'admin', device: deviceLabel })
+
         loadMyAccessRecord(fbUser.uid)
           .then((existing) => {
             if (!existing) {
@@ -160,12 +189,15 @@ export const useAuthStore = defineStore('auth', () => {
         unsubAllowed = subscribeAllowedEmails((list) => {
           allowedEmails.value = list
         })
+        unsubPresence = subscribeAllPresence((list) => {
+          presenceList.value = list
+        })
 
         if (onAccessChange) onAccessChange({ user: user.value, status: 'admin', canAccess: true })
         return
       }
 
-      // 2. Si es un jugador normal: revisa su ficha o si fue pre-autorizado por correo
+      // 2. Jugador normal: primero revisa pre-autorización ANTES de marcar initialized = true
       try {
         const existing = await loadMyAccessRecord(fbUser.uid)
         if (!existing) {
@@ -179,24 +211,31 @@ export const useAuthStore = defineStore('auth', () => {
         }
       } catch {}
 
-      // Escucha en tiempo real cambios de estado (si el Admin aprueba, se desbloquea al instante)
       unsubMyAccess = subscribeMyAccessRecord(fbUser.uid, (rec) => {
         accessRecord.value = rec
-        if (!rec) {
-          accessStatus.value = 'unrequested'
-        } else {
-          accessStatus.value = rec.status || 'pending'
-        }
+        const resolvedStatus = !rec ? 'unrequested' : rec.status || 'pending'
+        accessStatus.value = resolvedStatus
         initialized.value = true
+
+        startPresenceTracking(user.value, {
+          role: resolvedStatus === 'approved' ? 'player' : resolvedStatus,
+          device: deviceLabel,
+        })
+
         if (onAccessChange) {
           onAccessChange({
             user: user.value,
-            status: accessStatus.value,
-            canAccess: accessStatus.value === 'approved',
+            status: resolvedStatus,
+            canAccess: resolvedStatus === 'approved',
           })
         }
       })
     })
+  }
+
+  function reportPlayingGame(game = null) {
+    if (!uid.value) return
+    updatePresenceGame(uid.value, game)
   }
 
   async function requestAccess(note = '') {
@@ -220,7 +259,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  // Acciones exclusivas del Administrador
   async function approveUser(targetUid) {
     if (!isAdmin.value) throw new Error('Solo el Administrador puede aprobar usuarios.')
     await setUserAccessStatus(targetUid, 'approved')
@@ -291,6 +329,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function signOut() {
+    await stopPresenceTracking(true)
     cleanupSubscriptions()
     await logoutFirebase()
   }
@@ -301,6 +340,9 @@ export const useAuthStore = defineStore('auth', () => {
     accessRecord,
     accessUsers,
     allowedEmails,
+    presenceList,
+    onlineUsers,
+    presenceByUid,
     pendingRequests,
     approvedPlayers,
     rejectedUsers,
@@ -318,6 +360,7 @@ export const useAuthStore = defineStore('auth', () => {
     canAccessCloudCatalog,
     roleBadge,
     initAuth,
+    reportPlayingGame,
     requestAccess,
     approveUser,
     rejectUser,

@@ -2,7 +2,7 @@
 import { ref, reactive, computed } from 'vue'
 import { X, Save, ImagePlus, Sparkles, Gamepad2, Cloud, EyeOff } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
-import { SYSTEMS, AVAILABLE_CORES, WEBGL_SHADERS, HARDWARE_TIERS, buildLibretroCoverUrl } from '../../services/coreMapper'
+import { SYSTEMS, AVAILABLE_CORES, WEBGL_SHADERS, HARDWARE_TIERS, CONTROL_PROFILES, SHELL_THEMES, buildLibretroCoverUrl } from '../../services/coreMapper'
 import { compressCoverImage } from '../../services/romSourceService'
 
 const props = defineProps({
@@ -33,6 +33,8 @@ const form = reactive({
   hardwareTier: Number(props.game.hardwareTier || 1),
   vsync: props.game.vsync || 'disabled',
   defaultShader: props.game.defaultShader || 'disabled',
+  controlProfile: props.game.controlProfile || 'auto',
+  shellTheme: props.game.shellTheme || 'auto',
   hidden: Boolean(props.game.hidden),
 })
 
@@ -74,6 +76,8 @@ async function handleSave() {
       hardwareTier: Number(form.hardwareTier),
       vsync: form.vsync,
       defaultShader: form.defaultShader,
+      controlProfile: form.controlProfile,
+      shellTheme: form.shellTheme,
       hidden: Boolean(form.hidden),
     }
 
@@ -215,6 +219,22 @@ async function handleSave() {
             <label class="block text-[11px] font-semibold text-zinc-400 mb-1">Shader WebGL inicial</label>
             <select v-model="form.defaultShader" class="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-white">
               <option v-for="sh in WEBGL_SHADERS" :key="sh.id" :value="sh.id">{{ sh.label }}</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Perfil de Botones y Carcasa personalizados por el Admin -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-zinc-800 bg-zinc-900/40 p-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-zinc-400 mb-1">Botones en Carcasa Atlas</label>
+            <select v-model="form.controlProfile" class="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-white">
+              <option v-for="cp in CONTROL_PROFILES" :key="cp.id" :value="cp.id">{{ cp.label }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-zinc-400 mb-1">Diseño de Carcasa</label>
+            <select v-model="form.shellTheme" class="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-white">
+              <option v-for="st in SHELL_THEMES" :key="st.id" :value="st.id">{{ st.label }}</option>
             </select>
           </div>
         </div>

@@ -51,6 +51,8 @@ export function normalizeCatalog(raw, sourceMeta = {}) {
         hardwareTier: Number(g.hardwareTier || (g.system === 'psx' || g.system === 'n64' ? 3 : 1)),
         vsync: g.vsync || 'disabled',
         defaultShader: g.defaultShader || 'disabled',
+        controlProfile: g.controlProfile || 'auto',
+        shellTheme: g.shellTheme || 'auto',
         hidden: Boolean(g.hidden),
         sourceName,
         sourceTag,
