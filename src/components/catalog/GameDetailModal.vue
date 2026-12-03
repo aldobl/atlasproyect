@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   DownloadCloud,
   Trash2,
+  Server,
 } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { SYSTEMS, getCoreForGame } from '../../services/coreMapper'
@@ -58,10 +59,7 @@ async function toggleOffline() {
           :alt="game.title"
           class="h-full w-full object-cover opacity-55 blur-[2px] scale-105"
         />
-        <div
-          v-else
-          :class="['h-full w-full bg-gradient-to-br opacity-60', sysMeta.color]"
-        ></div>
+        <div v-else :class="['h-full w-full bg-gradient-to-br opacity-60', sysMeta.color]"></div>
         <div class="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/60 to-transparent"></div>
 
         <button
@@ -95,7 +93,6 @@ async function toggleOffline() {
       </div>
 
       <div class="p-5 sm:p-6 space-y-5">
-        <!-- Advertencia de hardware o ZIP -->
         <div
           v-if="game.compat?.warning || game.warning"
           class="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200"
@@ -107,6 +104,9 @@ async function toggleOffline() {
         <div class="flex flex-wrap items-center gap-2.5 text-xs text-zinc-400">
           <span class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1">
             <Cpu class="h-3.5 w-3.5 text-cyan-400" /> {{ activeCore }}
+          </span>
+          <span v-if="game.sourceName" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1">
+            <Server class="h-3.5 w-3.5 text-emerald-400" /> {{ game.sourceName }}
           </span>
           <span v-if="game.sizeBytes" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1 font-mono">
             {{ formatBytes(game.sizeBytes) }}
@@ -136,7 +136,6 @@ async function toggleOffline() {
             {{ game.compat?.status === 'heavy' ? 'PROBAR IGUAL' : 'JUGAR' }}
           </button>
 
-          <!-- Botón Bóveda Offline (máx 3 juegos) -->
           <button
             v-if="!game.isLocal"
             @click="toggleOffline"
@@ -147,7 +146,6 @@ async function toggleOffline() {
                 ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-red-500/15 hover:border-red-500/40 hover:text-red-300'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-emerald-400/50 hover:text-emerald-300',
             ]"
-            title="Guarda el juego en este dispositivo por 7 días para jugar sin internet"
           >
             <Trash2 v-if="game.isOfflineReady" class="h-4 w-4" />
             <DownloadCloud v-else class="h-4 w-4" />

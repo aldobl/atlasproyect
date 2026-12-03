@@ -1,10 +1,6 @@
-/**
- * Detecta capacidades aproximadas del dispositivo para prefiltrar y advertir
- * antes de lanzar consolas pesadas (PS1 / N64) en equipos con poca RAM.
- */
 export function detectDeviceProfile() {
   const cores = navigator.hardwareConcurrency || 4
-  const ramGb = navigator.deviceMemory || null // Chrome/Android/Desktop lo exponen; Safari/Firefox devuelven null
+  const ramGb = navigator.deviceMemory || null
   const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0
   const supportsThreads = typeof SharedArrayBuffer !== 'undefined'
 
@@ -26,7 +22,6 @@ export function detectDeviceProfile() {
     else if (ramGb >= 4 && cores >= 4) tier = 2
     else tier = 1
   } else {
-    // Si el navegador oculta RAM (iOS/Firefox), estimamos conservadoramente por núcleos
     tier = cores >= 8 ? 3 : cores >= 4 ? 2 : 1
   }
 
@@ -37,15 +32,7 @@ export function detectDeviceProfile() {
         ? 'Intermedio (Nivel 2)'
         : 'Básico (Nivel 1)'
 
-  return {
-    cores,
-    ramGb,
-    isTouch,
-    supportsThreads,
-    gpu,
-    tier,
-    label,
-  }
+  return { cores, ramGb, isTouch, supportsThreads, gpu, tier, label }
 }
 
 export function evaluateGameCompatibility(game, device) {

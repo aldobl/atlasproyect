@@ -1,6 +1,6 @@
-// AtlasProyect Service Worker — Network-First para la App, Cache-First para motores EmulatorJS
-const APP_CACHE = 'atlas-app-v04'
-const EMU_CACHE = 'atlas-emu-cdn-v04'
+// AtlasProyect Service Worker v0.5
+const APP_CACHE = 'atlas-app-v05'
+const EMU_CACHE = 'atlas-emu-cdn-v05'
 
 self.addEventListener('install', (event) => {
   self.skipWaiting()
@@ -28,7 +28,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url)
 
-  // 1. Archivos del motor EmulatorJS (CDN): Cache-First para permitir jugar sin internet
+  // 1. Archivos del motor EmulatorJS (CDN): Cache-First para jugar offline
   if (url.hostname === 'cdn.emulatorjs.org') {
     event.respondWith(
       caches.open(EMU_CACHE).then(async (cache) => {
@@ -44,7 +44,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // 2. Recursos propios de la app (HTML/JS/CSS): Network-First con fallback a caché offline
+  // 2. Recursos propios de la app: Network-First con fallback a caché offline
   if (url.origin === self.location.origin) {
     event.respondWith(
       fetch(req)

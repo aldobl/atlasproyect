@@ -55,7 +55,7 @@ function scrollRail(direction) {
     >
       <GameCard
         v-for="game in games"
-        :key="game.id"
+        :key="`${game.sourceId}-${game.id}`"
         :game="game"
         @play="emit('play', $event)"
         @detail="emit('detail', $event)"

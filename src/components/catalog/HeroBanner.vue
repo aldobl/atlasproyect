@@ -1,5 +1,5 @@
 <script setup>
-import { Play, PlusCircle, Sparkles, Info, Heart, WifiOff } from 'lucide-vue-next'
+import { Play, Upload, Sparkles, Info, Heart, WifiOff } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { SYSTEMS } from '../../services/coreMapper'
 
@@ -7,7 +7,7 @@ defineProps({
   game: { type: Object, default: null },
 })
 
-const emit = defineEmits(['play', 'detail', 'open-import'])
+const emit = defineEmits(['play', 'detail', 'open-import', 'open-admin'])
 const library = useLibraryStore()
 </script>
 
@@ -92,24 +92,30 @@ const library = useLibraryStore()
 
     <div v-else class="relative z-10 max-w-2xl space-y-4">
       <span class="inline-block rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-xs font-bold text-amber-300 uppercase tracking-widest">
-        AtlasProyect
+        AtlasProyect v0.5
       </span>
       <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white">
-        {{ library.isOnline ? 'Tu Salón Arcade en la Nube' : 'Sin conexión a internet' }}
+        {{ library.isOnline ? 'Tu Salón Arcade Multi-Nube' : 'Sin conexión a internet' }}
       </h1>
       <p class="text-sm sm:text-base text-zinc-400">
         {{
           library.isOnline
-            ? 'Conecta tu Cloudflare Worker para cargar tu catálogo privado, afinar cada juego como Administrador y guardar hasta 3 juegos offline.'
-            : 'No tienes juegos guardados en tu bóveda offline todavía. Cuando vuelvas a tener internet, guarda hasta 3 juegos desde su ficha.'
+            ? 'Carga tus propias ROMs al instante o conecta uno o varios Cloudflare Workers desde el Panel Admin para desplegar todo tu catálogo automáticamente.'
+            : 'No tienes juegos en tu bóveda offline todavía. Cuando recuperes conexión, guarda hasta 3 juegos desde su ficha.'
         }}
       </p>
-      <div v-if="library.isOnline" class="pt-2">
+      <div v-if="library.isOnline" class="flex flex-wrap gap-3 pt-2">
         <button
           @click="emit('open-import')"
           class="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-fuchsia-500 px-6 py-3 text-sm font-black text-zinc-950 hover:opacity-90 transition shadow-lg shadow-cyan-500/20 cursor-pointer"
         >
-          <PlusCircle class="h-5 w-5" /> Conectar Cloudflare R2 o Cargar ROM
+          <Upload class="h-5 w-5" /> Cargar mi ROM
+        </button>
+        <button
+          @click="emit('open-admin')"
+          class="rounded-xl border border-amber-500/40 bg-amber-500/15 px-5 py-3 text-sm font-bold text-amber-300 hover:bg-amber-500/25 transition cursor-pointer"
+        >
+          Conectar Cloudflare R2 (Admin)
         </button>
       </div>
     </div>

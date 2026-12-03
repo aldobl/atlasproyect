@@ -15,20 +15,28 @@ export function getWorkerBaseUrl(sourceUrl = '') {
   }
 }
 
-export function normalizeCatalog(raw, sourceUrl = 'local') {
+export function normalizeCatalog(raw, sourceMeta = {}) {
+  const sourceUrl = typeof sourceMeta === 'string' ? sourceMeta : sourceMeta.url || 'local'
+  const sourceId = typeof sourceMeta === 'string' ? sourceMeta : sourceMeta.id || sourceUrl
+  const sourceTag = typeof sourceMeta === 'string' ? '' : sourceMeta.tag || ''
+  const sourceName =
+    (typeof sourceMeta === 'object' && sourceMeta.name) || raw.name || 'AtlasProyect Vault'
   const baseUrl = raw.baseUrl || ''
   const games = Array.isArray(raw.games) ? raw.games : Array.isArray(raw) ? raw : []
 
   return {
-    name: raw.name || 'AtlasProyect Vault',
+    name: sourceName,
     sourceUrl,
+    sourceId,
+    sourceTag,
     supportsAdmin: Boolean(raw.supportsAdmin),
     privateStream: Boolean(raw.privateStream),
     games: games.map((g, idx) => {
       const resolvedRom = resolveUrl(g.romUrl, baseUrl)
       const fallbackName = resolvedRom.split('?')[0].split('/').pop() || ''
+      const rawGameId = g.id || `${sourceId}-${idx}-${g.title || 'rom'}`
       return {
-        id: g.id || `${sourceUrl}-${idx}-${g.title || 'rom'}`,
+        id: rawGameId,
         title: g.title || 'Sin título',
         fileName: g.fileName || fallbackName,
         system: g.system || 'arcade',
@@ -44,27 +52,31 @@ export function normalizeCatalog(raw, sourceUrl = 'local') {
         vsync: g.vsync || 'disabled',
         defaultShader: g.defaultShader || 'disabled',
         hidden: Boolean(g.hidden),
-        sourceName: raw.name || 'Remoto',
+        sourceName,
+        sourceTag,
+        sourceId,
         sourceUrl,
+        supportsWorkerAdmin: Boolean(raw.supportsAdmin),
         isLocal: false,
       }
     }),
   }
 }
 
-export async function fetchRemoteCatalog(url, { adminKey = '', accessKey = '' } = {}) {
+export async function fetchRemoteCatalog(sourceMeta, { adminKey = '', accessKey = '' } = {}) {
+  const url = typeof sourceMeta === 'string' ? sourceMeta : sourceMeta.url
   const headers = {}
   if (adminKey) headers['X-Admin-Key'] = adminKey
   if (accessKey) headers['X-Access-Key'] = accessKey
   const res = await fetch(url, { headers })
   if (!res.ok) throw new Error(`HTTP ${res.status}: No se pudo leer el catálogo`)
   const data = await res.json()
-  return normalizeCatalog(data, url)
+  return normalizeCatalog(data, sourceMeta)
 }
 
 export async function verifyWorkerAdminKey(sourceUrl, adminKey) {
   const origin = getWorkerBaseUrl(sourceUrl)
-  if (!origin) throw new Error('Conecta primero la URL de tu Cloudflare Worker.')
+  if (!origin) throw new Error('URL de Worker inválida.')
   const res = await fetch(`${origin}/admin/verify`, {
     method: 'POST',
     headers: { 'X-Admin-Key': adminKey },
@@ -110,9 +122,6 @@ export async function uploadWorkerCover(sourceUrl, adminKey, gameId, blob) {
   return data.coverUrl
 }
 
-/**
- * Comprime la carátula a WebP liviano devolviendo tanto DataURL (preview/local) como Blob (subida a R2).
- */
 export function compressCoverImage(file, maxWidth = 420, quality = 0.84) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()

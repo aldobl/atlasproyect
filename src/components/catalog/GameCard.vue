@@ -74,7 +74,6 @@ const canEdit = computed(() => library.isAdmin || props.game.isLocal)
           <Heart :class="['h-3.5 w-3.5', fav ? 'fill-current' : '']" />
         </button>
 
-        <!-- Botón Editar: visible SOLO en Modo Admin o para ROMs locales -->
         <button
           v-if="canEdit"
           @click.stop="emit('edit', game)"
@@ -85,12 +84,10 @@ const canEdit = computed(() => library.isAdmin || props.game.isLocal)
         </button>
       </div>
 
-      <!-- Badges inferiores: Offline / Oculto / Local -->
       <div class="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-1">
         <span
           v-if="game.isOfflineReady"
           class="inline-flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-bold text-zinc-950"
-          title="Guardado en bóveda offline"
         >
           <DownloadCloud class="h-3 w-3" /> Offline
         </span>
@@ -104,7 +101,6 @@ const canEdit = computed(() => library.isAdmin || props.game.isLocal)
         <span
           v-if="game.hidden"
           class="ml-auto inline-flex items-center gap-1 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-zinc-950"
-          title="Oculto para jugadores normales"
         >
           <EyeOff class="h-3 w-3" /> Borrador
         </span>
@@ -116,7 +112,7 @@ const canEdit = computed(() => library.isAdmin || props.game.isLocal)
         {{ game.title }}
       </h3>
       <p class="mt-0.5 flex items-center justify-between text-xs text-zinc-400 gap-2">
-        <span class="truncate">{{ game.genre || 'Arcade' }}</span>
+        <span class="truncate">{{ game.sourceTag || game.genre || 'Arcade' }}</span>
         <span
           v-if="game.compat"
           :class="['shrink-0 rounded px-1.5 py-0.2 text-[10px] font-bold border', game.compat.color]"

@@ -14,7 +14,6 @@ import {
   WifiOff,
 } from 'lucide-vue-next'
 import { getCoreForGame, SYSTEMS, WEBGL_SHADERS, AVAILABLE_CORES } from '../../services/coreMapper'
-import { saveQuickState, loadQuickState } from '../../services/saveStateService'
 import { getOfflineRomRecord } from '../../services/offlineRomService'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useLobbyStore } from '../../stores/lobbyStore'
@@ -34,14 +33,12 @@ const hasQuickSave = ref(false)
 const toastMsg = ref('')
 let toastTimer = null
 
-// Resolución de ROM desde bóveda offline (si existe) o desde R2
 const readyToMount = ref(false)
 const usingOfflineCache = ref(false)
 const resolvedRomUrl = ref('')
 const resolvedBiosUrl = ref('')
 const createdBlobUrls = []
 
-// Aplica los ajustes preconfigurados por el Admin para este juego
 const activeCore = ref(getCoreForGame(props.game))
 const activeShader = ref(props.game.defaultShader || library.emuPrefs.shader || 'disabled')
 const activeVsync = ref(props.game.vsync || library.emuPrefs.vsync || 'disabled')
@@ -113,7 +110,6 @@ const iframeHtml = computed(() => {
       let romInput = ${safeRom};
       const origName = ${safeFileName};
 
-      // Si viene de blob: (local/offline) o de URL opaca sin extensión (.zip), reconstruye File con nombre real
       const needsFileWrap =
         origName &&
         typeof romInput === 'string' &&
@@ -163,7 +159,7 @@ const iframeHtml = computed(() => {
           try {
             const bytes = ev.data.state instanceof Uint8Array ? ev.data.state : new Uint8Array(ev.data.state);
             emu.gameManager.loadState(bytes);
-            window.parent.postMessage({ type: 'ejs-toast', text: 'Partida cargada' }, '*');
+            window.parent.postMessage({ type: 'ejs-toast', text: ev.data.fromCloud ? 'Partida cargada desde la nube' : 'Partida cargada' }, '*');
           } catch {
             window.parent.postMessage({ type: 'ejs-toast', text: 'Error al cargar la partida' }, '*');
           }
@@ -185,7 +181,7 @@ const iframeHtml = computed(() => {
 function showToast(text) {
   toastMsg.value = text
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (toastMsg.value = ''), 2600)
+  toastTimer = setTimeout(() => (toastMsg.value = ''), 2800)
 }
 
 function triggerQuickSave() {
@@ -193,23 +189,22 @@ function triggerQuickSave() {
 }
 
 async function triggerQuickLoad() {
-  const saved = await loadQuickState(props.game.id)
+  const saved = await library.loadBestQuickState(props.game.id)
   if (!saved?.state) {
     showToast('Aún no hay guardado rápido para este juego')
     return
   }
-  iframeRef.value?.contentWindow?.postMessage({ type: 'ejs-quick-load', state: saved.state }, '*')
+  iframeRef.value?.contentWindow?.postMessage(
+    { type: 'ejs-quick-load', state: saved.state, fromCloud: saved.fromCloud },
+    '*'
+  )
 }
 
 async function handleIframeMessage(ev) {
   if (ev.data?.type === 'ejs-save-data' && ev.data.state) {
-    await saveQuickState(props.game.id, ev.data.state, { synced: false })
+    const res = await library.saveGameQuickState(props.game.id, ev.data.state)
     hasQuickSave.value = true
-    showToast(
-      library.isOnline
-        ? 'Partida guardada (Slot Rápido)'
-        : 'Guardado Offline (pendiente de sincronizar)'
-    )
+    showToast(res.note)
   } else if (ev.data?.type === 'ejs-toast' && ev.data.text) {
     showToast(ev.data.text)
   }
@@ -218,7 +213,6 @@ async function handleIframeMessage(ev) {
 onMounted(async () => {
   window.addEventListener('message', handleIframeMessage)
 
-  // Verifica si el juego existe en la bóveda offline para cargarlo instantáneo sin red
   const offlineRec = await getOfflineRomRecord(props.game.id).catch(() => null)
   if (offlineRec?.romBlob) {
     const romObjUrl = URL.createObjectURL(offlineRec.romBlob)
@@ -235,7 +229,7 @@ onMounted(async () => {
     resolvedBiosUrl.value = props.game.biosUrl || ''
   }
 
-  const existing = await loadQuickState(props.game.id).catch(() => null)
+  const existing = await library.loadBestQuickState(props.game.id).catch(() => null)
   hasQuickSave.value = Boolean(existing?.state)
   readyToMount.value = true
 })
@@ -317,7 +311,7 @@ const crtLabel = computed(() => {
         <button
           @click="triggerQuickSave"
           class="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition cursor-pointer"
-          title="Guardar estado rápido"
+          title="Guardar partida (sincroniza con Firebase si estás logueado)"
         >
           <Save class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">Guardar</span>
@@ -331,7 +325,7 @@ const crtLabel = computed(() => {
               ? 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
               : 'border-zinc-800 bg-zinc-900 text-zinc-500',
           ]"
-          title="Cargar último guardado rápido"
+          title="Cargar última partida guardada (local o nube)"
         >
           <FolderOpen class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">Cargar</span>
@@ -410,7 +404,6 @@ const crtLabel = computed(() => {
         <div v-if="prefs.crtOverlay === 'strong'" class="pointer-events-none absolute inset-0 crt-scanlines-strong crt-vignette"></div>
       </div>
 
-      <!-- Ajustes de Cabina (opciones técnicas avanzadas solo en Modo Admin) -->
       <aside
         v-if="showSettings"
         class="absolute top-2 right-2 bottom-2 z-30 w-80 max-w-[92vw] overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950/95 p-4 backdrop-blur-xl shadow-2xl space-y-5"
@@ -486,7 +479,6 @@ const crtLabel = computed(() => {
           </div>
         </div>
 
-        <!-- Controles avanzados visibles para Admin o ROMs locales -->
         <div v-if="library.isAdmin || game.isLocal" class="space-y-4 border-t border-amber-500/30 pt-3">
           <p class="text-[10px] font-bold uppercase tracking-wider text-amber-300">Controles de Administrador</p>
 

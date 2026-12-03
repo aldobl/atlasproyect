@@ -1,13 +1,16 @@
 /**
- * AtlasProyect — Cloudflare Worker v0.4 (Catálogo Automático + Panel Admin en R2 + Modo Privado)
+ * AtlasProyect — Cloudflare Worker v0.5 (Multi-Bucket compatible + Admin R2 + Modo Privado)
+ *
+ * Puedes desplegar varios Workers iguales (ej: uno para Arcade/Nintendo, otro para PS1/N64)
+ * y registrar todos en AtlasProyect desde el Panel Administrador o src/config/defaultSources.js.
  *
  * Variables en Cloudflare Dashboard -> Worker -> Configuración:
  *  - Binding R2:       ARCADE_BUCKET        (tu bucket de ROMs)
  *  - Variable Texto:   PUBLIC_R2_URL        (ej: https://pub-xxxx.r2.dev — opcional si usas STREAM_VIA_WORKER)
- *  - Secreto/Texto:    ADMIN_KEY            (tu clave secreta para editar fichas, covers y ajustes desde la web)
- *  - Variable Texto:   CATALOG_NAME         (opcional, ej: "AtlasProyect Vault")
- *  - Variable Texto:   STREAM_VIA_WORKER    (opcional: "true" para mantener tu bucket R2 100% PRIVADO con URLs opacas)
- *  - Secreto/Texto:    ACCESS_KEY           (opcional: clave para que solo jugadores con tu link/llave vean el catálogo)
+ *  - Secreto:          ADMIN_KEY            (tu clave secreta para editar fichas, covers y ajustes desde la web)
+ *  - Variable Texto:   CATALOG_NAME         (opcional, ej: "Bóveda Arcade 90s" o "Bóveda PS1")
+ *  - Variable Texto:   STREAM_VIA_WORKER    (opcional: "true" para mantener el bucket R2 100% PRIVADO)
+ *  - Secreto:          ACCESS_KEY           (opcional: clave para acceso privado ?key=...)
  */
 
 const ADMIN_CONFIG_KEY = '_meta/admin-config.json'
@@ -126,10 +129,14 @@ export default {
       if (!isAdminAuthorized(request, env)) {
         return jsonResponse({ ok: false, error: 'Clave de administrador incorrecta.' }, 401)
       }
-      return jsonResponse({ ok: true, privateStream: usePrivateStream })
+      return jsonResponse({
+        ok: true,
+        name: env.CATALOG_NAME || 'AtlasProyect Vault',
+        privateStream: usePrivateStream,
+      })
     }
 
-    // 2. Guardar configuración global de un juego (Admin -> R2 _meta/admin-config.json)
+    // 2. Guardar configuración global de un juego en R2 (_meta/admin-config.json)
     if (pathname === '/admin/config' && request.method === 'PUT') {
       if (!isAdminAuthorized(request, env)) {
         return jsonResponse({ error: 'No autorizado. Verifica tu ADMIN_KEY.' }, 401)
@@ -183,7 +190,7 @@ export default {
       return jsonResponse({ ok: true, key, coverUrl })
     }
 
-    // 4. Streaming privado / opaco de archivos desde R2 (oculta rutas y nombres reales del bucket)
+    // 4. Streaming privado / opaco de archivos desde R2
     if (pathname.startsWith('/asset/') && (request.method === 'GET' || request.method === 'HEAD')) {
       if (!isAccessAuthorized(request, url, env)) {
         return jsonResponse({ error: 'Acceso restringido.' }, 403)
@@ -211,7 +218,7 @@ export default {
       return new Response(request.method === 'HEAD' ? null : obj.body, { headers })
     }
 
-    // 5. Listado principal del catálogo (GET / o GET /catalog)
+    // 5. Listado principal del catálogo
     if (request.method === 'GET' && (pathname === '/' || pathname === '/catalog')) {
       if (!isAccessAuthorized(request, url, env)) {
         return jsonResponse({ error: 'Catálogo privado: se requiere clave de acceso.' }, 403)
@@ -303,7 +310,6 @@ export default {
             hidden: Boolean(cfg.hidden),
           }
         })
-        // Los jugadores normales no ven juegos marcados como Borrador/Oculto por el Admin
         .filter((g) => isAdmin || !g.hidden)
 
       return jsonResponse(

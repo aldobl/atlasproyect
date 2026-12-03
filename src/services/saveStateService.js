@@ -14,7 +14,7 @@ function openDb() {
   })
 }
 
-export async function saveQuickState(gameId, stateBytes, { synced = false } = {}) {
+export async function saveQuickState(gameId, stateBytes, { synced = false, updatedAt = Date.now() } = {}) {
   const db = await openDb()
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
@@ -22,7 +22,7 @@ export async function saveQuickState(gameId, stateBytes, { synced = false } = {}
       id: gameId,
       state: stateBytes,
       synced,
-      updatedAt: Date.now(),
+      updatedAt,
     })
     tx.oncomplete = () => resolve(true)
     tx.onerror = () => reject(tx.error)
@@ -46,8 +46,14 @@ export async function listPendingSyncStates() {
     const req = tx.objectStore(STORE_NAME).getAll()
     req.onsuccess = () => {
       const items = req.result || []
-      resolve(items.filter((i) => !i.synced))
+      resolve(items.filter((i) => !i.synced && i.state))
     }
     req.onerror = () => reject(req.error)
   })
+}
+
+export async function markStateSynced(gameId) {
+  const existing = await loadQuickState(gameId)
+  if (!existing) return
+  await saveQuickState(gameId, existing.state, { synced: true, updatedAt: existing.updatedAt })
 }

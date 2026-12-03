@@ -60,9 +60,7 @@ export async function inspectRomFile(file) {
       }
     }
 
-    if (eocdPos === -1) {
-      return { system: 'arcade', warning: '', entries: [] }
-    }
+    if (eocdPos === -1) return { system: 'arcade', warning: '', entries: [] }
 
     const cdSize = tailView.getUint32(eocdPos + 12, true)
     const cdOffset = tailView.getUint32(eocdPos + 16, true)
@@ -82,20 +80,14 @@ export async function inspectRomFile(file) {
       const extraLen = cdView.getUint16(pos + 30, true)
       const commentLen = cdView.getUint16(pos + 32, true)
       const name = decoder.decode(new Uint8Array(cdBuf, pos + 46, nameLen))
-      if (!name.endsWith('/') && !name.startsWith('__MACOSX/')) {
-        entries.push(name)
-      }
+      if (!name.endsWith('/') && !name.startsWith('__MACOSX/')) entries.push(name)
       pos += 46 + nameLen + extraLen + commentLen
     }
 
     for (const entry of entries) {
       const innerExt = entry.split('.').pop()?.toLowerCase() || ''
       if (INNER_EXT_TO_SYSTEM[innerExt]) {
-        return {
-          system: INNER_EXT_TO_SYSTEM[innerExt],
-          warning: '',
-          entries,
-        }
+        return { system: INNER_EXT_TO_SYSTEM[innerExt], warning: '', entries }
       }
     }
 

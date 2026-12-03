@@ -5,6 +5,7 @@ dist-ssr
 .DS_Store
 .env
 .env.*
+!.env.example
 
 # Protección: nunca subir ROMs, BIOS, carátulas locales ni motores pesados a GitHub
 public/roms/**

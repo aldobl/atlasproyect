@@ -1,7 +1,3 @@
-/**
- * Bóveda Offline en IndexedDB (Máximo 3 juegos guardados por 7 días)
- * Permite jugar sin conexión a internet y luego sincronizar las partidas cuando vuelva la red.
- */
 const DB_NAME = 'atlas_proyect_offline_roms_v1'
 const STORE_NAME = 'roms'
 
