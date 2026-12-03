@@ -1,11 +1,11 @@
-# AtlasProyect v0.7 — Carcasas de Consola, Pantalla de Carga y Lobby En Vivo
+# AtlasProyect v0.8 — Salas 2P Online, Ranking del Salón, Subida directa a R2 y Pantalla Maximizada
 
-## Novedades v0.7
-- **Cero parpadeo de Invitado al recargar:** Splash screen limpio mientras Firebase restaura tu sesión y rol (`browserLocalPersistence`).
-- **Carcasas de Consola y Controles Separados (`ConsoleShell.vue`):**
-  - Chasis adaptativo por consola (Game Boy, GBA, NES, SNES, Sega, Arcade, PS1) tanto en vertical como en horizontal.
-  - Oculta automáticamente botones que no usa el juego (ej. NES/GB solo muestran cruceta + B/A bien separados + Start/Select).
-  - El Admin puede personalizar el perfil de botones (`2btn`, `gba`, `3btn`, `4btn`, `arcade4`, `arcade6`) y la carcasa de cada juego en R2.
-- **Menú interno de EmulatorJS bloqueado para jugadores:** Oculta el menú hamburguesa/ajustes internos para evitar cambios accidentales; volumen, guardado, CRT y carcasa se manejan desde la barra superior de AtlasProyect.
-- **Pantalla de Carga Personalizada con progreso real:** Muestra carátula, spinner, barra de descarga en MB/% y consejos arcade mientras carga la ROM y el motor WebAssembly.
-- **Lobby En Vivo para el Administrador (`presence` en Firebase):** Muestra quién está conectado ahora, qué juego está jugando en directo, su dispositivo y la última hora de conexión de cada usuario.
+## Novedades v0.8
+- **Subida directa de ROMs y BIOS a Cloudflare R2 desde Admin:** Nueva pestaña `Subir ROM` con detección automática de consola, barra de progreso real, carátula opcional y opción de subir como borrador.
+- **Estadísticas y Ranking del Salón (`statsStore.js` + `RankingModal.vue`):** Registro automático de partidas y tiempo jugado por usuario y por juego, carrusel **Top del Salón** con medallas `#1/#2/#3` y podio de jugadores.
+- **Salas Multijugador 2P (`MultiplayerModal.vue` + `lobbyStore.js`):** Creación de salas en tiempo real vía Firebase, códigos de sala (`AT-XXXX`), enlaces `?join=`, mini chat de coordinación, banner de salas activas en el Hub y configuración global del servidor Netplay WebRTC desde el Panel Admin.
+- **Máxima visibilidad de pantalla y controles ergonómicos (`ConsoleShell.vue` + `EmulatorPlayer.vue`):**
+  - Barra superior ultra compacta (36px) que se puede ocultar con un toque (modo 100% pantalla).
+  - Carcasa rediseñada sin cabeceras ni bordes gruesos que desperdicien espacio.
+  - En horizontal, el juego ocupa el 100% de la altura y los controles flotan translúcidos en los costados naturales.
+  - Tamaño de botones configurable (`Compacto / Cómodo / Grande`), separación `A/B` amplia y opacidad regulable.

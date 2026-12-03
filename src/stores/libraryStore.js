@@ -6,6 +6,7 @@ import {
   verifyWorkerAdminKey,
   saveWorkerAdminConfig,
   uploadWorkerCover,
+  uploadWorkerRom,
 } from '../services/romSourceService'
 import { detectSystemFromFilename, SYSTEMS } from '../services/coreMapper'
 import { inspectRomFile } from '../services/zipInspector'
@@ -32,6 +33,8 @@ import {
 } from '../services/firebaseService'
 import { getFactorySources } from '../config/defaultSources'
 import { useAuthStore } from './authStore'
+import { useStatsStore } from './statsStore'
+import { useLobbyStore } from './lobbyStore'
 
 const STORAGE_LOCAL_SOURCES = 'atlas_local_sources_v2'
 const STORAGE_RECENT = 'atlas_recent_v1'
@@ -49,10 +52,12 @@ const DEFAULT_EMU_PREFS = {
   bezel: true,
   vsync: 'disabled',
   dataSource: 'cdn',
-  controlMode: 'auto', // 'auto' | 'atlas' (Carcasa) | 'native' (EmulatorJS) | 'clean' (Solo pantalla)
+  controlMode: 'auto', // 'auto' | 'atlas' | 'native' | 'clean'
   buttonSpacing: 'wide', // 'normal' | 'wide'
+  buttonSize: 'comfort', // 'compact' | 'comfort' | 'large'
+  controlsOpacity: 80, // 45 | 80 | 100 (para modo horizontal flotante)
   haptics: true,
-  showNativeMenu: false, // Solo modificable por Admin
+  showNativeMenu: false,
 }
 
 function safeParse(key, fallback, storage = localStorage) {
@@ -66,6 +71,8 @@ function safeParse(key, fallback, storage = localStorage) {
 
 export const useLibraryStore = defineStore('library', () => {
   const auth = useAuthStore()
+  const stats = useStatsStore()
+  const lobby = useLobbyStore()
 
   const rawGames = ref([])
   // Fuentes en 3 capas: Fábrica (código/env) + Globales (Firebase RTDB) + Locales del Admin
@@ -197,6 +204,23 @@ export const useLibraryStore = defineStore('library', () => {
       .filter(Boolean)
   )
 
+  const topSaloonGames = computed(() => {
+    const byId = new Map(games.value.map((g) => [g.id, g]))
+    return stats.gameStats
+      .map((st, idx) => {
+        const g = byId.get(st.gameId)
+        if (!g) return null
+        return {
+          ...g,
+          rank: idx + 1,
+          statPlays: st.plays || 0,
+          statSeconds: st.totalSeconds || 0,
+        }
+      })
+      .filter(Boolean)
+      .slice(0, 10)
+  })
+
   const featuredGame = computed(
     () =>
       (isOnline.value
@@ -279,6 +303,28 @@ export const useLibraryStore = defineStore('library', () => {
 
     updateGameOverride(game.id, patch)
     return { savedToCloud: false, cover: patch.cover }
+  }
+
+  async function uploadRomToWorker({ workerUrl, system, file, title = '', hidden = false, coverBlob = null, onProgress = null }) {
+    if (!isAdmin.value) throw new Error('Solo el Administrador puede subir ROMs a R2.')
+    const key = getKeyForWorker(workerUrl)
+    if (!key) throw new Error('Desbloquea primero tu ADMIN_KEY en la pestaña "Clave R2".')
+
+    const result = await uploadWorkerRom(workerUrl, key, { system, file, onProgress })
+
+    // Si el Admin definió título personalizado, borrador o carátula al subir, los publicamos al tiro
+    if (system !== 'bios' && (title.trim() || hidden || coverBlob)) {
+      const patch = {}
+      if (title.trim()) patch.title = title.trim()
+      if (hidden) patch.hidden = true
+      if (coverBlob) {
+        patch.cover = await uploadWorkerCover(workerUrl, key, result.gameId, coverBlob)
+      }
+      await saveWorkerAdminConfig(workerUrl, key, result.gameId, patch)
+    }
+
+    await reloadAllRemoteSources()
+    return result
   }
 
   async function unlockWorkerAdmin(key, specificUrl = '') {
@@ -731,8 +777,12 @@ export const useLibraryStore = defineStore('library', () => {
     // Escucha cambios de sesión y aprobación en tiempo real
     auth.initAuth(async ({ user: fbUser, canAccess }) => {
       if (canAccess && fbUser) {
+        stats.startStats()
+        lobby.startMultiplayer()
         await activateAuthorizedCloudSession(fbUser)
       } else {
+        stats.stopStats()
+        lobby.stopMultiplayer()
         if (unsubSources) {
           unsubSources()
           unsubSources = null
@@ -779,11 +829,13 @@ export const useLibraryStore = defineStore('library', () => {
     gamesBySystem,
     recentGames,
     favoriteGames,
+    topSaloonGames,
     featuredGame,
     isFavorite,
     toggleFavorite,
     updateGameOverride,
     saveGameAsAdmin,
+    uploadRomToWorker,
     unlockWorkerAdmin,
     lockWorkerAdmin,
     addSource,

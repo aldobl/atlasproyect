@@ -1,6 +1,6 @@
-// AtlasProyect Service Worker v0.7
-const APP_CACHE = 'atlas-app-v07'
-const EMU_CACHE = 'atlas-emu-cdn-v07'
+// AtlasProyect Service Worker v0.8
+const APP_CACHE = 'atlas-app-v08'
+const EMU_CACHE = 'atlas-emu-cdn-v08'
 
 self.addEventListener('install', (event) => {
   self.skipWaiting()

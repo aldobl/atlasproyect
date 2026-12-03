@@ -17,12 +17,14 @@ import {
 import { useLobbyStore } from '../../stores/lobbyStore'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
+import { useStatsStore } from '../../stores/statsStore'
 import { formatBytes } from '../../services/offlineRomService'
 
 const emit = defineEmits(['close', 'open-auth'])
 const lobby = useLobbyStore()
 const library = useLibraryStore()
 const auth = useAuthStore()
+const stats = useStatsStore()
 
 const tempNetplay = ref(lobby.netplayServerUrl)
 const syncMsg = ref('')
@@ -139,6 +141,18 @@ function daysLeft(expiresAt) {
           </div>
         </div>
 
+        <!-- Tus Estadísticas de Juego -->
+        <div v-if="stats.myStats" class="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 flex items-center justify-between">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Tu Tiempo Jugado</p>
+            <p class="text-base font-black text-white">{{ stats.formatDuration(stats.myStats.totalSeconds) }}</p>
+          </div>
+          <div class="text-right">
+            <p class="text-[11px] text-zinc-400">Partidas</p>
+            <p class="text-base font-black text-cyan-300">{{ stats.myStats.totalPlays || 0 }}</p>
+          </div>
+        </div>
+
         <!-- Diagnóstico Hardware -->
         <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 space-y-1">
           <p class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
@@ -201,7 +215,7 @@ function daysLeft(expiresAt) {
         </div>
       </div>
 
-      <p class="pt-4 text-[11px] text-zinc-500 font-mono">AtlasProyect v0.7 — Carcasas + Lobby En Vivo</p>
+      <p class="pt-4 text-[11px] text-zinc-500 font-mono">AtlasProyect v0.8 — 2P Online + Ranking + Subida R2</p>
     </aside>
   </div>
 </template>

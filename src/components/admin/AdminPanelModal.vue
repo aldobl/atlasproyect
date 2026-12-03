@@ -22,15 +22,41 @@ import {
   Radio,
   Gamepad2,
   Clock,
+  UploadCloud,
+  Globe,
+  ImagePlus,
+  AlertTriangle,
 } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
+import { useLobbyStore } from '../../stores/lobbyStore'
+import { SYSTEMS } from '../../services/coreMapper'
+import { inspectRomFile } from '../../services/zipInspector'
+import { compressCoverImage } from '../../services/romSourceService'
+import { formatBytes } from '../../services/offlineRomService'
 
 const emit = defineEmits(['close'])
 const library = useLibraryStore()
 const auth = useAuthStore()
+const lobby = useLobbyStore()
 
-const activeTab = ref('live') // 'live' | 'users' | 'sources' | 'keys' | 'stats'
+const activeTab = ref('live') // 'live' | 'upload' | 'users' | 'sources' | 'keys'
+const globalNetplayInput = ref(lobby.globalNetplayUrl || '')
+const savingNetplay = ref(false)
+
+// Estado subida de ROM directa a R2
+const uploadForm = reactive({
+  workerUrl: library.workerSources[0]?.url || '',
+  system: 'arcade',
+  title: '',
+  hidden: false,
+})
+const selectedRomFile = ref(null)
+const selectedCoverBlob = ref(null)
+const selectedCoverPreview = ref('')
+const romWarning = ref('')
+const uploadProgress = ref(0)
+const uploadingRom = ref(false)
 const keyInput = ref('')
 const selectedWorkerForKey = ref('')
 const checking = ref(false)
@@ -68,6 +94,85 @@ function formatLastSeen(ts) {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+
+async function handleSelectRomToUpload(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  selectedRomFile.value = file
+  romWarning.value = ''
+  const info = await inspectRomFile(file)
+  if (info.warning) romWarning.value = info.warning
+  if (info.system && uploadForm.system !== 'bios') {
+    uploadForm.system = info.system
+  }
+  if (!uploadForm.title) {
+    uploadForm.title = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ')
+  }
+}
+
+async function handleSelectUploadCover(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  try {
+    const { dataUrl, blob } = await compressCoverImage(file, 420, 0.84)
+    selectedCoverPreview.value = dataUrl
+    selectedCoverBlob.value = blob
+  } catch (err) {
+    errorMsg.value = err.message
+  }
+}
+
+async function handleUploadRom() {
+  if (!selectedRomFile.value) return
+  const targetWorker = uploadForm.workerUrl || library.workerSources[0]?.url || ''
+  if (!targetWorker) {
+    errorMsg.value = 'Conecta primero un Cloudflare Worker en la pestaña Fuentes.'
+    return
+  }
+  uploadingRom.value = true
+  uploadProgress.value = 1
+  errorMsg.value = ''
+  statusMsg.value = ''
+  try {
+    const res = await library.uploadRomToWorker({
+      workerUrl: targetWorker,
+      system: uploadForm.system,
+      file: selectedRomFile.value,
+      title: uploadForm.title,
+      hidden: uploadForm.hidden,
+      coverBlob: selectedCoverBlob.value,
+      onProgress: (pct) => {
+        uploadProgress.value = pct
+      },
+    })
+    statusMsg.value = `¡Subido a Cloudflare R2! Archivo: ${res.key}. El catálogo se actualizó al instante.`
+    selectedRomFile.value = null
+    selectedCoverBlob.value = null
+    selectedCoverPreview.value = ''
+    uploadForm.title = ''
+    uploadForm.hidden = false
+    uploadProgress.value = 0
+  } catch (err) {
+    errorMsg.value = err.message
+  } finally {
+    uploadingRom.value = false
+  }
+}
+
+async function handleSaveGlobalNetplay() {
+  savingNetplay.value = true
+  errorMsg.value = ''
+  statusMsg.value = ''
+  try {
+    await lobby.saveGlobalNetplayUrl(globalNetplayInput.value)
+    statusMsg.value = 'Servidor Netplay 2P guardado en Firebase para todos los jugadores.'
+  } catch (err) {
+    errorMsg.value = err.message
+  } finally {
+    savingNetplay.value = false
+  }
 }
 
 async function handleInviteEmail() {
@@ -222,10 +327,10 @@ async function copySourceUrl(url) {
         </button>
 
         <button
-          @click="activeTab = 'stats'"
-          :class="['col-span-2 sm:col-span-1 rounded-lg py-2 font-bold transition cursor-pointer', activeTab === 'stats' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
+          @click="activeTab = 'upload'"
+          :class="['col-span-2 sm:col-span-1 rounded-lg py-2 font-bold transition cursor-pointer flex items-center justify-center gap-1', activeTab === 'upload' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
         >
-          Resumen
+          <UploadCloud class="h-3.5 w-3.5" /> Subir ROM
         </button>
       </div>
 
@@ -601,6 +706,32 @@ async function copySourceUrl(url) {
             </div>
           </div>
         </div>
+
+        <!-- Servidor Netplay WebRTC Global (2P Online para todos) -->
+        <form @submit.prevent="handleSaveGlobalNetplay" class="rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/5 p-4 space-y-2.5">
+          <p class="text-xs font-bold uppercase tracking-wider text-fuchsia-300 flex items-center gap-1.5">
+            <Globe class="h-4 w-4" /> Servidor Netplay 2P Global (WebRTC)
+          </p>
+          <p class="text-[11px] text-zinc-400">
+            Configúralo una vez aquí y todos tus jugadores aprobados podrán jugar Salas 2P sin pegar enlaces.
+          </p>
+          <div class="flex gap-2">
+            <input
+              v-model="globalNetplayInput"
+              type="url"
+              placeholder="https://tu-netplay-server.onrender.com"
+              class="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-fuchsia-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              :disabled="savingNetplay"
+              class="rounded-lg bg-fuchsia-600 px-4 py-2 text-xs font-bold text-white hover:bg-fuchsia-500 disabled:opacity-50 cursor-pointer"
+            >
+              Guardar
+            </button>
+          </div>
+        </form>
+
       </div>
 
       <!-- TAB 3: CLAVE R2 -->
@@ -652,34 +783,100 @@ async function copySourceUrl(url) {
         </button>
       </div>
 
-      <!-- TAB 4: RESUMEN -->
-      <div v-if="activeTab === 'stats'" class="space-y-4">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-            <p class="text-xl font-black text-emerald-400">{{ auth.onlineUsers.length }}</p>
-            <p class="text-[11px] text-zinc-400">En línea</p>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-            <p class="text-xl font-black text-amber-300">{{ auth.pendingRequests.length }}</p>
-            <p class="text-[11px] text-zinc-400">Pendientes</p>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-            <p class="text-xl font-black text-cyan-300">{{ library.enabledSources.length }}</p>
-            <p class="text-[11px] text-zinc-400">Bóvedas R2</p>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-            <p class="text-xl font-black text-white">{{ library.games.filter(g => !g.hidden).length }}</p>
-            <p class="text-[11px] text-zinc-400">Publicados</p>
-          </div>
+      <!-- TAB SUBIR ROM DIRECTA A CLOUDFLARE R2 -->
+      <div v-if="activeTab === 'upload'" class="space-y-4">
+        <div
+          v-if="!library.workerAdminUnlocked"
+          class="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200"
+        >
+          <AlertTriangle class="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>Primero desbloquea tu <strong>ADMIN_KEY</strong> en la pestaña <strong>Clave R2</strong> para poder subir archivos al bucket.</span>
         </div>
 
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs text-zinc-300 space-y-1.5">
-          <p class="font-bold text-white flex items-center gap-1.5">
-            <Cloud class="h-4 w-4 text-fuchsia-400" /> Sesión Administrativa
+        <form @submit.prevent="handleUploadRom" class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3.5">
+          <p class="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
+            <UploadCloud class="h-4 w-4" /> Subir ROM o BIOS a Cloudflare R2
           </p>
-          <p>Administrador activo: <strong class="text-amber-300">{{ auth.email }}</strong></p>
-          <p>Escritura en R2 (ADMIN_KEY): <strong :class="library.workerAdminUnlocked ? 'text-emerald-400' : 'text-zinc-400'">{{ library.workerAdminUnlocked ? 'Desbloqueada' : 'Pendiente (ir a Clave R2)' }}</strong></p>
-        </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] text-zinc-400 mb-1">Worker R2 destino</label>
+              <select
+                v-model="uploadForm.workerUrl"
+                class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
+              >
+                <option v-for="w in library.workerSources" :key="w.url" :value="w.url">
+                  {{ w.name }}
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-[11px] text-zinc-400 mb-1">Carpeta / Consola en R2</label>
+              <select
+                v-model="uploadForm.system"
+                class="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
+              >
+                <option v-for="(meta, key) in SYSTEMS" :key="key" :value="key">{{ meta.label }} ({{ key }}/)</option>
+                <option value="bios">Archivo BIOS (bios/)</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-700 bg-zinc-950/60 p-5 text-center hover:border-cyan-400 transition">
+            <UploadCloud class="h-7 w-7 text-cyan-400 mb-1.5" />
+            <span class="text-xs font-bold text-white">
+              {{ selectedRomFile ? `${selectedRomFile.name} (${formatBytes(selectedRomFile.size)})` : 'Toca para elegir archivo ROM o BIOS (máx. 95 MB)' }}
+            </span>
+            <span class="mt-0.5 text-[11px] text-zinc-500">Se sube directo a tu bucket R2 sin pasar por GitHub</span>
+            <input type="file" class="hidden" @change="handleSelectRomToUpload" />
+          </label>
+
+          <p v-if="romWarning" class="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+            <AlertTriangle class="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>{{ romWarning }}</span>
+          </p>
+
+          <div v-if="uploadForm.system !== 'bios'" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
+            <input
+              v-model="uploadForm.title"
+              type="text"
+              placeholder="Título visible (opcional)"
+              class="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+            />
+            <div class="flex items-center justify-between gap-2">
+              <label class="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-300 hover:bg-cyan-500/20 cursor-pointer">
+                <ImagePlus class="h-3.5 w-3.5" />
+                {{ selectedCoverPreview ? 'Carátula lista ✓' : 'Carátula opcional' }}
+                <input type="file" accept="image/*" class="hidden" @change="handleSelectUploadCover" />
+              </label>
+
+              <label class="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                <input v-model="uploadForm.hidden" type="checkbox" class="accent-amber-400" />
+                Borrador
+              </label>
+            </div>
+          </div>
+
+          <!-- Barra de progreso de subida -->
+          <div v-if="uploadingRom" class="space-y-1.5">
+            <div class="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                class="h-full bg-gradient-to-r from-cyan-400 to-fuchsia-500 transition-all duration-200"
+                :style="{ width: `${uploadProgress}%` }"
+              ></div>
+            </div>
+            <p class="text-right font-mono text-[11px] text-cyan-300">Subiendo a Cloudflare R2... {{ uploadProgress }}%</p>
+          </div>
+
+          <button
+            type="submit"
+            :disabled="uploadingRom || !selectedRomFile || !library.workerAdminUnlocked"
+            class="w-full rounded-xl bg-cyan-500 py-2.5 text-sm font-black text-zinc-950 hover:bg-cyan-400 disabled:opacity-40 transition cursor-pointer"
+          >
+            {{ uploadingRom ? `Subiendo (${uploadProgress}%)...` : 'Subir a Cloudflare R2 ahora' }}
+          </button>
+        </form>
       </div>
 
       <p v-if="errorMsg" class="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300">

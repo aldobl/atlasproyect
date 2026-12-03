@@ -13,17 +13,21 @@ import {
   DownloadCloud,
   Trash2,
   Server,
+  Users,
 } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
-import { SYSTEMS, getCoreForGame } from '../../services/coreMapper'
+import { SYSTEMS, getCoreForGame, isMultiplayerCompatible } from '../../services/coreMapper'
+import { useLobbyStore } from '../../stores/lobbyStore'
 import { formatBytes } from '../../services/offlineRomService'
 
 const props = defineProps({
   game: { type: Object, required: true },
 })
-const emit = defineEmits(['close', 'play', 'edit'])
+const emit = defineEmits(['close', 'play', 'edit', 'open-multiplayer'])
 
 const library = useLibraryStore()
+const lobby = useLobbyStore()
+const canMultiplayer = computed(() => isMultiplayerCompatible(props.game))
 const offlineError = ref('')
 
 const sysMeta = computed(() => SYSTEMS[props.game.system] || SYSTEMS.arcade)
@@ -31,6 +35,16 @@ const activeCore = computed(() => getCoreForGame(props.game))
 const fav = computed(() => library.isFavorite(props.game.id))
 const canEdit = computed(() => library.isAdmin || props.game.isLocal)
 const isDownloading = computed(() => library.downloadingOfflineId === props.game.id)
+
+async function handleQuickCreate2P() {
+  try {
+    await lobby.createRoom(props.game)
+    emit('close')
+    emit('open-multiplayer')
+  } catch (err) {
+    offlineError.value = err.message
+  }
+}
 
 async function toggleOffline() {
   offlineError.value = ''
@@ -134,6 +148,14 @@ async function toggleOffline() {
           >
             <Play class="h-5 w-5 fill-current" />
             {{ game.compat?.status === 'heavy' ? 'PROBAR IGUAL' : 'JUGAR' }}
+          </button>
+
+          <button
+            v-if="canMultiplayer"
+            @click="handleQuickCreate2P"
+            class="flex items-center gap-2 rounded-xl border border-fuchsia-500/50 bg-fuchsia-500/15 px-4 py-3 text-xs sm:text-sm font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 transition cursor-pointer"
+          >
+            <Users class="h-4 w-4 text-fuchsia-400" /> Sala 2P
           </button>
 
           <button

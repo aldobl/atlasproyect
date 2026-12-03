@@ -1,5 +1,5 @@
 /**
- * AtlasProyect — Cloudflare Worker v0.5 (Multi-Bucket compatible + Admin R2 + Modo Privado)
+ * AtlasProyect — Cloudflare Worker v0.8 (Multi-Bucket compatible + Admin R2 + Modo Privado)
  *
  * Puedes desplegar varios Workers iguales (ej: uno para Arcade/Nintendo, otro para PS1/N64)
  * y registrar todos en AtlasProyect desde el Panel Administrador o src/config/defaultSources.js.
@@ -47,7 +47,7 @@ const EXT_TO_SYS = {
 function corsHeaders(extra = {}) {
   return {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Key, X-Access-Key',
     ...extra,
   }
@@ -188,6 +188,61 @@ export default {
         : `${publicR2}/${key}?v=${Date.now()}`
 
       return jsonResponse({ ok: true, key, coverUrl })
+    }
+
+
+    // 3b. Subir ROM o BIOS directamente desde el Panel Admin hacia R2 (PUT /admin/rom?system=arcade&file=dino.zip)
+    if (pathname === '/admin/rom' && request.method === 'PUT') {
+      if (!isAdminAuthorized(request, env)) {
+        return jsonResponse({ error: 'No autorizado para subir ROMs. Verifica tu ADMIN_KEY.' }, 401)
+      }
+
+      const rawSystem = (url.searchParams.get('system') || 'arcade').trim()
+      const allowedFolders = new Set([...VALID_SYSTEMS, 'bios'])
+      const folder = allowedFolders.has(rawSystem) ? rawSystem : 'arcade'
+
+      const rawFile = (url.searchParams.get('file') || '').trim()
+      const cleanFile = rawFile.replace(/[^a-zA-Z0-9._\- ()]/g, '_').replace(/^\.+/, '')
+      if (!cleanFile || cleanFile.length < 3 || !cleanFile.includes('.')) {
+        return jsonResponse({ error: 'Nombre de archivo inválido (debe incluir extensión, ej: juego.zip o juego.gba).' }, 400)
+      }
+
+      const contentLength = Number(request.headers.get('Content-Length') || 0)
+      if (contentLength > 95 * 1024 * 1024) {
+        return jsonResponse({ error: 'El archivo excede 95 MB (límite de subida directa por Worker). Sube ISOs grandes desde el panel R2.' }, 413)
+      }
+
+      const key = `${folder}/${cleanFile}`
+      await env.ARCADE_BUCKET.put(key, request.body, {
+        httpMetadata: {
+          contentType: request.headers.get('Content-Type') || 'application/octet-stream',
+          cacheControl: 'public, max-age=86400',
+        },
+      })
+
+      const base = cleanFile.replace(/\.[^/.]+$/, '').toLowerCase()
+      const gameId = folder === 'bios' ? `bios-${base}` : `r2-${folder}-${base}`
+
+      return jsonResponse({
+        ok: true,
+        key,
+        folder,
+        fileName: cleanFile,
+        gameId,
+      })
+    }
+
+    // 3c. Eliminar ROM desde el Panel Admin (opcional)
+    if (pathname === '/admin/rom' && request.method === 'DELETE') {
+      if (!isAdminAuthorized(request, env)) {
+        return jsonResponse({ error: 'No autorizado.' }, 401)
+      }
+      const key = (url.searchParams.get('key') || '').trim()
+      if (!key || key.startsWith('_meta/') || !key.includes('/')) {
+        return jsonResponse({ error: 'Ruta de archivo inválida.' }, 400)
+      }
+      await env.ARCADE_BUCKET.delete(key)
+      return jsonResponse({ ok: true, deleted: key })
     }
 
     // 4. Streaming privado / opaco de archivos desde R2

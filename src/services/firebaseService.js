@@ -21,6 +21,8 @@ import {
   onValue,
   onDisconnect,
   serverTimestamp,
+  runTransaction,
+  push,
 } from 'firebase/database'
 import { firebaseConfig, isFirebaseConfigured } from '../config/firebaseConfig'
 
@@ -440,4 +442,225 @@ export async function downloadCloudSaveState(uid, gameId) {
     sizeBytes: data.sizeBytes || 0,
     state: base64ToUint8(data.stateBase64),
   }
+}
+
+
+// ---------- CONFIGURACIÓN GLOBAL DE PLATAFORMA (ej: Servidor Netplay WebRTC) ----------
+export function subscribePlatformSettings(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback({})
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'platform/settings'),
+    (snap) => callback(snap.exists() ? snap.val() : {}),
+    () => callback({})
+  )
+}
+
+export async function savePlatformSettingsToCloud(patch) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) throw new Error('Firebase no está configurado.')
+  await update(dbRef(db, 'platform/settings'), {
+    ...patch,
+    updatedAt: Date.now(),
+  })
+}
+
+// ---------- ESTADÍSTICAS Y RANKING DEL SALÓN ----------
+export async function recordGameStatInCloud({ game, addPlays = 0, addSeconds = 0 }) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !game?.id) return
+  const key = sanitizeDbKey(game.id)
+  const gameRef = dbRef(db, `stats/games/${key}`)
+  try {
+    await runTransaction(gameRef, (curr) => {
+      const base = curr && typeof curr === 'object' ? curr : {}
+      return {
+        gameId: game.id,
+        title: game.title || base.title || 'Sin título',
+        system: game.system || base.system || 'arcade',
+        cover: game.cover || base.cover || '',
+        plays: (Number(base.plays) || 0) + addPlays,
+        totalSeconds: (Number(base.totalSeconds) || 0) + Math.max(0, Math.round(addSeconds)),
+        lastPlayedAt: Date.now(),
+      }
+    })
+  } catch {}
+}
+
+export async function recordUserStatInCloud({ user, game, addPlays = 0, addSeconds = 0 }) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !user?.uid) return
+  const userRef = dbRef(db, `stats/users/${user.uid}`)
+  try {
+    await runTransaction(userRef, (curr) => {
+      const base = curr && typeof curr === 'object' ? curr : {}
+      const sysCounts = { ...(base.systems || {}) }
+      if (game?.system && addPlays > 0) {
+        sysCounts[game.system] = (Number(sysCounts[game.system]) || 0) + addPlays
+      }
+      let favoriteSystem = base.favoriteSystem || game?.system || 'arcade'
+      let maxCount = 0
+      for (const [sys, cnt] of Object.entries(sysCounts)) {
+        if (cnt > maxCount) {
+          maxCount = cnt
+          favoriteSystem = sys
+        }
+      }
+      return {
+        uid: user.uid,
+        displayName: user.displayName || base.displayName || 'Jugador',
+        photoURL: user.photoURL || base.photoURL || '',
+        totalPlays: (Number(base.totalPlays) || 0) + addPlays,
+        totalSeconds: (Number(base.totalSeconds) || 0) + Math.max(0, Math.round(addSeconds)),
+        favoriteSystem,
+        systems: sysCounts,
+        lastGameTitle: game?.title || base.lastGameTitle || '',
+        lastPlayedAt: Date.now(),
+      }
+    })
+  } catch {}
+}
+
+export function subscribeGameStats(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'stats/games'),
+    (snap) => {
+      const val = snap.val()
+      const list = val ? Object.values(val).filter(Boolean) : []
+      list.sort((a, b) => (b.plays || 0) - (a.plays || 0) || (b.totalSeconds || 0) - (a.totalSeconds || 0))
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+export function subscribeUserStats(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'stats/users'),
+    (snap) => {
+      const val = snap.val()
+      const list = val ? Object.values(val).filter(Boolean) : []
+      list.sort((a, b) => (b.totalSeconds || 0) - (a.totalSeconds || 0) || (b.totalPlays || 0) - (a.totalPlays || 0))
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+// ---------- SALAS MULTIJUGADOR 2P EN TIEMPO REAL (FIREBASE RTDB) ----------
+export function subscribeMultiplayerRooms(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'rooms'),
+    (snap) => {
+      const val = snap.val()
+      const now = Date.now()
+      const list = val
+        ? Object.values(val)
+            .filter(Boolean)
+            // Filtra salas abandonadas de más de 6 horas
+            .filter((r) => !r.createdAt || now - r.createdAt < 6 * 60 * 60 * 1000)
+        : []
+      list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+export async function createMultiplayerRoomInCloud({ hostUser, game, core, netplayUrl = '', roomName = '' }) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUser?.uid) throw new Error('Inicia sesión para crear una sala 2P.')
+
+  const code = 'AT-' + Math.random().toString(36).substring(2, 6).toUpperCase()
+  const roomId = `room_${code.replace(/[^A-Z0-9]/g, '')}_${Date.now().toString(36)}`
+  const roomRef = dbRef(db, `rooms/${roomId}`)
+
+  const payload = {
+    id: roomId,
+    code,
+    name: roomName.trim() || `Sala de ${hostUser.displayName}`,
+    hostUid: hostUser.uid,
+    hostName: hostUser.displayName || 'Host',
+    hostPhoto: hostUser.photoURL || '',
+    gameId: game.id,
+    gameTitle: game.title,
+    gameCover: game.cover || '',
+    system: game.system || 'arcade',
+    core: core || game.core || '',
+    netplayUrl: netplayUrl || '',
+    status: 'open',
+    maxPlayers: 2,
+    players: {
+      [hostUser.uid]: {
+        uid: hostUser.uid,
+        displayName: hostUser.displayName || 'Host',
+        photoURL: hostUser.photoURL || '',
+        role: 'host',
+        joinedAt: Date.now(),
+      },
+    },
+    createdAt: Date.now(),
+  }
+
+  await set(roomRef, payload)
+  // Si el anfitrión se desconecta abruptamente, la sala se limpia automáticamente
+  onDisconnect(roomRef).remove().catch(() => {})
+  return payload
+}
+
+export async function joinMultiplayerRoomInCloud(roomId, user) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !user?.uid || !roomId) throw new Error('No se pudo unir a la sala.')
+
+  const playerRef = dbRef(db, `rooms/${roomId}/players/${user.uid}`)
+  await set(playerRef, {
+    uid: user.uid,
+    displayName: user.displayName || 'Jugador 2',
+    photoURL: user.photoURL || '',
+    role: 'guest',
+    joinedAt: Date.now(),
+  })
+  onDisconnect(playerRef).remove().catch(() => {})
+}
+
+export async function leaveMultiplayerRoomInCloud(roomId, uid, isHost = false) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !uid) return
+  try {
+    if (isHost) {
+      await remove(dbRef(db, `rooms/${roomId}`))
+    } else {
+      await remove(dbRef(db, `rooms/${roomId}/players/${uid}`))
+    }
+  } catch {}
+}
+
+export async function sendRoomChatMessageInCloud(roomId, user, text) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !user?.uid || !text.trim()) return
+  const msgRef = push(dbRef(db, `rooms/${roomId}/messages`))
+  await set(msgRef, {
+    uid: user.uid,
+    sender: user.displayName || 'Jugador',
+    text: text.trim().slice(0, 180),
+    sentAt: Date.now(),
+  })
 }

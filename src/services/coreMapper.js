@@ -203,3 +203,9 @@ export function resolveShellTheme(game) {
       return 'arcade'
   }
 }
+
+export const MULTIPLAYER_SYSTEMS = new Set(['arcade', 'mame', 'nes', 'snes', 'segaMD', 'gba'])
+
+export function isMultiplayerCompatible(game) {
+  return Boolean(game && !game.isLocal && MULTIPLAYER_SYSTEMS.has(game.system))
+}

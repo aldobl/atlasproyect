@@ -54,11 +54,22 @@ const canEdit = computed(() => library.isAdmin || props.game.isLocal)
         </button>
       </div>
 
-      <span
-        :class="['absolute top-2 left-2 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md', sysMeta.badge]"
-      >
-        {{ game.system }}
-      </span>
+      <div class="absolute top-2 left-2 flex items-center gap-1">
+        <span
+          v-if="game.rank"
+          :class="[
+            'rounded-md px-1.5 py-0.5 text-[10px] font-black shadow',
+            game.rank === 1 ? 'bg-amber-400 text-zinc-950' : game.rank === 2 ? 'bg-zinc-200 text-zinc-950' : game.rank === 3 ? 'bg-orange-500 text-zinc-950' : 'bg-zinc-950/85 text-amber-300 border border-amber-500/40',
+          ]"
+        >
+          #{{ game.rank }}
+        </span>
+        <span
+          :class="['rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md', sysMeta.badge]"
+        >
+          {{ game.system }}
+        </span>
+      </div>
 
       <div class="absolute top-2 right-2 flex flex-col gap-1.5">
         <button

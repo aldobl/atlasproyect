@@ -157,3 +157,43 @@ export function compressCoverImage(file, maxWidth = 420, quality = 0.84) {
     reader.readAsDataURL(file)
   })
 }
+
+/**
+ * Sube una ROM o BIOS directamente a tu Cloudflare R2 vía Worker reportando progreso real (0-100%).
+ */
+export function uploadWorkerRom(sourceUrl, adminKey, { system, file, onProgress = null }) {
+  const origin = getWorkerBaseUrl(sourceUrl)
+  if (!origin) return Promise.reject(new Error('URL de Cloudflare Worker inválida.'))
+  if (!adminKey) return Promise.reject(new Error('Desbloquea primero tu ADMIN_KEY en Clave R2.'))
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    const target = `${origin}/admin/rom?system=${encodeURIComponent(system)}&file=${encodeURIComponent(file.name)}`
+    xhr.open('PUT', target)
+    xhr.setRequestHeader('X-Admin-Key', adminKey)
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && typeof onProgress === 'function') {
+        const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100))
+        onProgress(pct, ev.loaded, ev.total)
+      }
+    }
+
+    xhr.onload = () => {
+      let parsed = {}
+      try {
+        parsed = JSON.parse(xhr.responseText || '{}')
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300 && parsed.ok) {
+        if (typeof onProgress === 'function') onProgress(100, file.size, file.size)
+        resolve(parsed)
+      } else {
+        reject(new Error(parsed.error || `Error HTTP ${xhr.status} al subir ROM. Verifica que tu Worker esté actualizado a v0.8.`))
+      }
+    }
+
+    xhr.onerror = () => reject(new Error('Error de red al subir la ROM a Cloudflare R2.'))
+    xhr.send(file)
+  })
+}

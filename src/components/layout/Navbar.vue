@@ -1,17 +1,19 @@
 <script setup>
-import { Search, Upload, Users, Tv, ShieldCheck, WifiOff, Cpu, LogIn, Layers } from 'lucide-vue-next'
+import { Search, Upload, Users, Tv, ShieldCheck, WifiOff, Cpu, LogIn, Layers, Trophy, Radio } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
+import { useLobbyStore } from '../../stores/lobbyStore'
 import { SYSTEMS } from '../../services/coreMapper'
 
 defineProps({
   crtMode: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['open-import', 'toggle-lobby', 'toggle-crt', 'open-admin', 'open-auth'])
+const emit = defineEmits(['open-import', 'toggle-lobby', 'toggle-crt', 'open-admin', 'open-auth', 'open-multiplayer', 'open-ranking'])
 
 const library = useLibraryStore()
 const auth = useAuthStore()
+const lobby = useLobbyStore()
 </script>
 
 <template>
@@ -74,6 +76,34 @@ const auth = useAuthStore()
           <Tv class="h-4 w-4" /> CRT
         </button>
 
+        <!-- Salas 2P Online -->
+        <button
+          v-if="auth.canAccessCloudCatalog"
+          @click="emit('open-multiplayer')"
+          class="relative flex items-center gap-1 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/15 px-2.5 py-1.5 text-xs font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 transition cursor-pointer"
+          title="Salas Multijugador 2P"
+        >
+          <Radio class="h-4 w-4 text-fuchsia-400" />
+          <span class="hidden md:inline">2P</span>
+          <span
+            v-if="lobby.rooms.length"
+            class="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[10px] font-black text-zinc-950"
+          >
+            {{ lobby.rooms.length }}
+          </span>
+        </button>
+
+        <!-- Ranking del Salón -->
+        <button
+          v-if="auth.canAccessCloudCatalog"
+          @click="emit('open-ranking')"
+          class="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-bold text-amber-300 hover:border-amber-400/50 transition cursor-pointer"
+          title="Ranking y Estadísticas del Salón"
+        >
+          <Trophy class="h-4 w-4" />
+          <span class="hidden lg:inline">Ranking</span>
+        </button>
+
         <!-- Cargar ROM propia -->
         <button
           @click="emit('open-import')"
@@ -81,7 +111,7 @@ const auth = useAuthStore()
           title="Cargar tus propias ROMs desde tu dispositivo"
         >
           <Upload class="h-4 w-4" />
-          <span class="hidden sm:inline">Cargar ROM</span>
+          <span class="hidden sm:inline">ROM</span>
         </button>
 
         <!-- Botón Panel Admin: VISIBLE EXCLUSIVAMENTE PARA EL ADMINISTRADOR LOGUEADO -->

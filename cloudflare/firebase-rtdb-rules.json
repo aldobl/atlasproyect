@@ -4,6 +4,30 @@
       "sources": {
         ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
         ".write": "auth != null && auth.token.email === 'TU_CORREO_ADMIN@gmail.com'"
+      },
+      "settings": {
+        ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
+        ".write": "auth != null && auth.token.email === 'TU_CORREO_ADMIN@gmail.com'"
+      }
+    },
+    "stats": {
+      "games": {
+        ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
+        "$gameKey": {
+          ".write": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')"
+        }
+      },
+      "users": {
+        ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid"
+        }
+      }
+    },
+    "rooms": {
+      ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
+      "$roomId": {
+        ".write": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')"
       }
     },
     "presence": {

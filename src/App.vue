@@ -1,8 +1,9 @@
 <script setup>
-import { ref, onMounted } from 'vue'
-import { Loader2 } from 'lucide-vue-next'
+import { ref, onMounted, watch } from 'vue'
+import { Loader2, Radio, Users } from 'lucide-vue-next'
 import { useLibraryStore } from './stores/libraryStore'
 import { useAuthStore } from './stores/authStore'
+import { useLobbyStore } from './stores/lobbyStore'
 import Navbar from './components/layout/Navbar.vue'
 import HeroBanner from './components/catalog/HeroBanner.vue'
 import GameCarousel from './components/catalog/GameCarousel.vue'
@@ -13,16 +14,31 @@ import LobbyDrawer from './components/lobby/LobbyDrawer.vue'
 import AdminPanelModal from './components/admin/AdminPanelModal.vue'
 import AuthModal from './components/auth/AuthModal.vue'
 import AccessGateCard from './components/auth/AccessGateCard.vue'
+import MultiplayerModal from './components/multiplayer/MultiplayerModal.vue'
+import RankingModal from './components/ranking/RankingModal.vue'
 import EmulatorPlayer from './components/emulator/EmulatorPlayer.vue'
 
 const library = useLibraryStore()
 const auth = useAuthStore()
+const lobby = useLobbyStore()
 
 const showImport = ref(false)
 const showLobby = ref(false)
 const showAdmin = ref(false)
 const showAuth = ref(false)
+const showMultiplayer = ref(false)
+const showRanking = ref(false)
 const crtMode = ref(false)
+
+// Si alguien abre un enlace ?join=AT-XXXX, abrir automáticamente el modal de Salas 2P al entrar
+watch(
+  () => [auth.canAccessCloudCatalog, lobby.pendingJoinCode],
+  ([canAccess, code]) => {
+    if (canAccess && code) {
+      showMultiplayer.value = true
+    }
+  }
+)
 
 onMounted(() => {
   library.initLibrary()
@@ -33,7 +49,7 @@ onMounted(() => {
   <div class="min-h-screen bg-zinc-950 text-zinc-100 relative">
     <div v-if="crtMode" class="crt-scanlines-light pointer-events-none fixed inset-0 z-30 opacity-50"></div>
 
-    <!-- Splash limpio mientras Firebase restaura la sesión (cero parpadeo de Invitado) -->
+    <!-- Splash de restauración de sesión -->
     <div
       v-if="!auth.initialized"
       class="flex min-h-screen flex-col items-center justify-center gap-5 px-6 text-center"
@@ -60,16 +76,36 @@ onMounted(() => {
         @toggle-crt="crtMode = !crtMode"
         @open-admin="showAdmin = true"
         @open-auth="showAuth = true"
+        @open-multiplayer="showMultiplayer = true"
+        @open-ranking="showRanking = true"
       />
 
-      <main class="mx-auto max-w-7xl px-4 pb-20 pt-6 space-y-10">
-        <!-- Indicador sutil mientras sincroniza bóvedas Cloudflare R2 -->
+      <main class="mx-auto max-w-7xl px-4 pb-20 pt-5 space-y-9">
+        <!-- Indicador de sincronización de bóvedas -->
         <div
           v-if="auth.canAccessCloudCatalog && library.loading"
-          class="flex items-center justify-center gap-2 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-2.5 text-xs font-semibold text-cyan-200"
+          class="flex items-center justify-center gap-2 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-xs font-semibold text-cyan-200"
         >
           <Loader2 class="h-4 w-4 text-cyan-400 animate-spin" />
           Sincronizando tus bóvedas de juegos...
+        </div>
+
+        <!-- Banner en vivo cuando hay Salas 2P abiertas -->
+        <div
+          v-if="auth.canAccessCloudCatalog && lobby.rooms.length"
+          @click="showMultiplayer = true"
+          class="flex items-center justify-between gap-3 rounded-2xl border border-fuchsia-500/40 bg-gradient-to-r from-fuchsia-500/15 via-zinc-900 to-cyan-500/15 px-4 py-3 cursor-pointer hover:border-fuchsia-400 transition"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <Radio class="h-4 w-4 text-fuchsia-400 animate-pulse shrink-0" />
+            <p class="text-xs sm:text-sm font-bold text-white truncate">
+              {{ lobby.rooms.length }} sala(s) 2P activa(s):
+              <span class="text-cyan-300 font-semibold">{{ lobby.rooms[0].gameTitle }} ({{ lobby.rooms[0].hostName }})</span>
+            </p>
+          </div>
+          <span class="shrink-0 inline-flex items-center gap-1 rounded-lg bg-fuchsia-500 px-3 py-1 text-xs font-black text-white">
+            <Users class="h-3.5 w-3.5" /> Unirme
+          </span>
         </div>
 
         <AccessGateCard
@@ -85,6 +121,17 @@ onMounted(() => {
           @detail="library.openDetail"
           @open-import="showImport = true"
           @open-admin="showAdmin = true"
+        />
+
+        <!-- Top del Salón (Juegos más jugados) -->
+        <GameCarousel
+          v-if="auth.canAccessCloudCatalog && library.topSaloonGames.length"
+          title="Top del Salón"
+          :games="library.topSaloonGames"
+          accent-class="bg-amber-400"
+          @play="library.launchGame"
+          @detail="library.openDetail"
+          @edit="library.openEdit"
         />
 
         <GameCarousel
@@ -134,6 +181,8 @@ onMounted(() => {
       <ImportModal v-if="showImport" @close="showImport = false" @open-admin="showAdmin = true" />
       <AdminPanelModal v-if="showAdmin && auth.isAdmin" @close="showAdmin = false" />
       <AuthModal v-if="showAuth" @close="showAuth = false" />
+      <MultiplayerModal v-if="showMultiplayer && auth.canAccessCloudCatalog" @close="showMultiplayer = false" />
+      <RankingModal v-if="showRanking && auth.canAccessCloudCatalog" @close="showRanking = false" />
 
       <GameDetailModal
         v-if="library.detailGame"
@@ -141,6 +190,7 @@ onMounted(() => {
         @close="library.closeDetail"
         @play="library.launchGame"
         @edit="library.openEdit"
+        @open-multiplayer="showMultiplayer = true"
       />
 
       <GameEditModal

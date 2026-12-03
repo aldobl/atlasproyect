@@ -1,7 +1,7 @@
 {
   "name": "AtlasProyect — Cloud Arcade",
   "short_name": "AtlasProyect",
-  "description": "Salón arcade privado con carcasas de consola, pantalla de carga, lobby en vivo y acceso seguro.",
+  "description": "Salón arcade privado con Salas 2P, Ranking del Salón, Subida R2 y Carcasas ergonómicas.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#09090b",
