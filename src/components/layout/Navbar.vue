@@ -1,5 +1,5 @@
 <script setup>
-import { Search, Upload, Users, Tv, Shield, ShieldCheck, WifiOff, Cpu, LogIn, Layers } from 'lucide-vue-next'
+import { Search, Upload, Users, Tv, ShieldCheck, WifiOff, Cpu, LogIn, Layers } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
 import { SYSTEMS } from '../../services/coreMapper'
@@ -25,23 +25,30 @@ const auth = useAuthStore()
     </div>
 
     <div class="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3">
-      <!-- Marca AtlasProyect -->
+      <!-- Marca AtlasProyect + Insignia de Rol visible -->
       <div class="flex items-center gap-2.5 shrink-0">
         <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 shadow-lg shadow-orange-500/20 font-black text-zinc-950 text-base">
           A
         </div>
         <div class="leading-tight">
-          <span class="block text-sm sm:text-base font-black tracking-wider uppercase text-white">
-            ATLAS<span class="text-cyan-400">PROYECT</span>
-          </span>
-          <span class="hidden sm:block text-[10px] font-mono text-zinc-400">
-            {{ library.isAdmin ? 'MODO ADMINISTRADOR' : 'CLOUD ARCADE CABINET' }}
+          <div class="flex items-center gap-1.5">
+            <span class="text-sm sm:text-base font-black tracking-wider uppercase text-white">
+              ATLAS<span class="text-cyan-400">PROYECT</span>
+            </span>
+            <span
+              :class="['rounded-md border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider', auth.roleBadge.classes]"
+            >
+              {{ auth.roleBadge.label }}
+            </span>
+          </div>
+          <span class="hidden sm:block text-[10px] font-mono text-zinc-500">
+            {{ auth.isAdmin ? 'PANEL DE CONTROL ACTIVO' : auth.canAccessCloudCatalog ? 'CLOUD ARCADE CABINET' : 'ACCESO PRIVADO' }}
           </span>
         </div>
       </div>
 
-      <!-- Buscador -->
-      <div class="relative flex-1 max-w-md">
+      <!-- Buscador (solo visible si tiene acceso al catálogo o cargó ROMs locales) -->
+      <div v-if="auth.canAccessCloudCatalog || library.games.length" class="relative flex-1 max-w-md hidden sm:block">
         <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
         <input
           v-model="library.searchQuery"
@@ -54,6 +61,7 @@ const auth = useAuthStore()
       <!-- Acciones -->
       <div class="flex items-center gap-1.5 shrink-0">
         <button
+          v-if="auth.canAccessCloudCatalog"
           @click="emit('toggle-crt')"
           :class="[
             'hidden lg:flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer',
@@ -66,7 +74,7 @@ const auth = useAuthStore()
           <Tv class="h-4 w-4" /> CRT
         </button>
 
-        <!-- Botón directo para que cualquier jugador cargue sus propias ROMs -->
+        <!-- Cargar ROM propia -->
         <button
           @click="emit('open-import')"
           class="flex items-center gap-1.5 rounded-lg bg-cyan-500 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-bold text-zinc-950 hover:bg-cyan-400 transition cursor-pointer"
@@ -76,30 +84,31 @@ const auth = useAuthStore()
           <span class="hidden sm:inline">Cargar ROM</span>
         </button>
 
-        <!-- Panel Admin (Multi-Cloudflare + R2 Keys + JSONs) -->
+        <!-- Botón Panel Admin: VISIBLE EXCLUSIVAMENTE PARA EL ADMINISTRADOR LOGUEADO -->
         <button
+          v-if="auth.isAdmin"
           @click="emit('open-admin')"
-          :class="[
-            'flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer',
-            library.isAdmin
-              ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
-              : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white',
-          ]"
-          title="Panel Administrador y Fuentes Cloudflare"
+          class="relative flex items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-500/20 px-2.5 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/30 transition cursor-pointer"
+          title="Panel Administrador: Usuarios, Cloudflare R2 y Claves"
         >
-          <ShieldCheck v-if="library.isAdmin" class="h-4 w-4" />
-          <Shield v-else class="h-4 w-4" />
-          <span class="hidden md:inline">{{ library.isAdmin ? 'Admin' : 'Admin' }}</span>
+          <ShieldCheck class="h-4 w-4" />
+          <span class="hidden md:inline">Admin</span>
+          <span
+            v-if="auth.pendingRequests.length"
+            class="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-black text-white shadow"
+          >
+            {{ auth.pendingRequests.length }}
+          </span>
         </button>
 
-        <!-- Botón Cuenta Firebase / Perfil -->
+        <!-- Cuenta Firebase / Perfil -->
         <button
           v-if="!auth.isLoggedIn"
           @click="emit('open-auth')"
           class="flex items-center gap-1.5 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/15 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-bold text-fuchsia-200 hover:bg-fuchsia-500/25 transition cursor-pointer"
         >
           <LogIn class="h-4 w-4" />
-          <span class="hidden sm:inline">Entrar</span>
+          <span>Entrar</span>
         </button>
 
         <button
@@ -119,65 +128,76 @@ const auth = useAuthStore()
       </div>
     </div>
 
-    <!-- Barra de filtros: Consolas + Hardware + Selector Multi-Cloudflare (si hay >1 bóveda) -->
-    <div class="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto px-4 pb-2.5 no-scrollbar">
-      <button
-        @click="library.selectedSystem = 'all'"
-        :class="[
-          'shrink-0 rounded-full px-3.5 py-1 text-xs font-bold transition cursor-pointer',
-          library.selectedSystem === 'all'
-            ? 'bg-white text-zinc-950'
-            : 'bg-zinc-900 text-zinc-400 hover:text-white',
-        ]"
-      >
-        Todas
-      </button>
-
-      <button
-        @click="library.onlyCompatible = !library.onlyCompatible"
-        :class="[
-          'shrink-0 flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition cursor-pointer',
-          library.onlyCompatible
-            ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300'
-            : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white',
-        ]"
-        :title="`Tu equipo: ${library.deviceProfile.label}`"
-      >
-        <Cpu class="h-3.5 w-3.5" /> Óptimos
-      </button>
-
-      <!-- Filtro por bóveda/servidor cuando hay múltiples Cloudflare conectados -->
-      <div v-if="library.enabledSources.length > 1" class="shrink-0 flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5">
-        <Layers class="h-3.5 w-3.5 text-amber-400" />
-        <select
-          v-model="library.selectedSourceId"
-          class="bg-transparent text-xs font-semibold text-zinc-200 focus:outline-none cursor-pointer"
-        >
-          <option value="all" class="bg-zinc-950">Todas las bóvedas</option>
-          <option
-            v-for="src in library.enabledSources"
-            :key="src.id"
-            :value="src.id"
-            class="bg-zinc-950"
-          >
-            {{ src.tag ? `${src.tag} · ` : '' }}{{ src.name }}
-          </option>
-        </select>
+    <!-- Buscador móvil + Filtros (solo cuando tiene acceso al catálogo o ROMs cargadas) -->
+    <div v-if="auth.canAccessCloudCatalog || library.games.length" class="mx-auto max-w-7xl px-4 pb-2.5 space-y-2">
+      <div class="relative sm:hidden">
+        <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+        <input
+          v-model="library.searchQuery"
+          type="text"
+          placeholder="Buscar juego, consola..."
+          class="w-full rounded-full border border-zinc-800 bg-zinc-900/90 py-1.5 pl-9 pr-4 text-sm text-white placeholder-zinc-500 focus:border-cyan-400 focus:outline-none"
+        />
       </div>
 
-      <button
-        v-for="(meta, key) in SYSTEMS"
-        :key="key"
-        @click="library.selectedSystem = key"
-        :class="[
-          'shrink-0 rounded-full px-3.5 py-1 text-xs font-bold transition cursor-pointer',
-          library.selectedSystem === key
-            ? 'bg-cyan-400 text-zinc-950'
-            : 'bg-zinc-900 text-zinc-400 hover:text-white',
-        ]"
-      >
-        {{ meta.label }}
-      </button>
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <button
+          @click="library.selectedSystem = 'all'"
+          :class="[
+            'shrink-0 rounded-full px-3.5 py-1 text-xs font-bold transition cursor-pointer',
+            library.selectedSystem === 'all'
+              ? 'bg-white text-zinc-950'
+              : 'bg-zinc-900 text-zinc-400 hover:text-white',
+          ]"
+        >
+          Todas
+        </button>
+
+        <button
+          @click="library.onlyCompatible = !library.onlyCompatible"
+          :class="[
+            'shrink-0 flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition cursor-pointer',
+            library.onlyCompatible
+              ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-300'
+              : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white',
+          ]"
+          :title="`Tu equipo: ${library.deviceProfile.label}`"
+        >
+          <Cpu class="h-3.5 w-3.5" /> Óptimos
+        </button>
+
+        <div v-if="library.enabledSources.length > 1" class="shrink-0 flex items-center gap-1 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5">
+          <Layers class="h-3.5 w-3.5 text-amber-400" />
+          <select
+            v-model="library.selectedSourceId"
+            class="bg-transparent text-xs font-semibold text-zinc-200 focus:outline-none cursor-pointer"
+          >
+            <option value="all" class="bg-zinc-950">Todas las bóvedas</option>
+            <option
+              v-for="src in library.enabledSources"
+              :key="src.id"
+              :value="src.id"
+              class="bg-zinc-950"
+            >
+              {{ src.tag ? `${src.tag} · ` : '' }}{{ src.name }}
+            </option>
+          </select>
+        </div>
+
+        <button
+          v-for="(meta, key) in SYSTEMS"
+          :key="key"
+          @click="library.selectedSystem = key"
+          :class="[
+            'shrink-0 rounded-full px-3.5 py-1 text-xs font-bold transition cursor-pointer',
+            library.selectedSystem === key
+              ? 'bg-cyan-400 text-zinc-950'
+              : 'bg-zinc-900 text-zinc-400 hover:text-white',
+          ]"
+        >
+          {{ meta.label }}
+        </button>
+      </div>
     </div>
   </nav>
 </template>

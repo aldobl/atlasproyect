@@ -9,7 +9,7 @@ import {
   signOut,
   onAuthStateChanged,
 } from 'firebase/auth'
-import { getDatabase, ref as dbRef, get, set, onValue } from 'firebase/database'
+import { getDatabase, ref as dbRef, get, set, update, remove, onValue } from 'firebase/database'
 import { firebaseConfig, isFirebaseConfigured } from '../config/firebaseConfig'
 
 let appInstance = null
@@ -28,6 +28,14 @@ export function ensureFirebase() {
 
 export function sanitizeDbKey(raw = '') {
   return String(raw).replace(/[.#$\[\]/]/g, '_') || 'item'
+}
+
+export function sanitizeEmailKey(email = '') {
+  return String(email)
+    .trim()
+    .toLowerCase()
+    .replace(/@/g, '_at_')
+    .replace(/[.#$\[\]/]/g, '_')
 }
 
 function uint8ToBase64(bytes) {
@@ -70,14 +78,14 @@ export async function loginWithGoogle() {
 export async function loginWithEmail(email, password) {
   const { ready, auth } = ensureFirebase()
   if (!ready) throw new Error('Firebase aún no está configurado en src/config/firebaseConfig.js')
-  const cred = await signInWithEmailAndPassword(auth, email, password)
+  const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password)
   return cred.user
 }
 
 export async function registerWithEmail(email, password, displayName = '') {
   const { ready, auth } = ensureFirebase()
   if (!ready) throw new Error('Firebase aún no está configurado en src/config/firebaseConfig.js')
-  const cred = await createUserWithEmailAndPassword(auth, email, password)
+  const cred = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password)
   if (displayName.trim()) {
     await updateProfile(cred.user, { displayName: displayName.trim() })
   }
@@ -88,6 +96,152 @@ export async function logoutFirebase() {
   const { ready, auth } = ensureFirebase()
   if (!ready) return
   await signOut(auth)
+}
+
+// ---------- CONTROL DE ACCESO: WHITELIST Y SOLICITUDES ----------
+export async function checkEmailPreAuthorized(email) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !email) return false
+  const key = sanitizeEmailKey(email)
+  try {
+    const snap = await get(dbRef(db, `access/allowedEmails/${key}`))
+    return snap.exists() && snap.val()?.allowed === true
+  } catch {
+    return false
+  }
+}
+
+export async function loadMyAccessRecord(uid) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !uid) return null
+  const snap = await get(dbRef(db, `access/users/${uid}`))
+  return snap.exists() ? snap.val() : null
+}
+
+export function subscribeMyAccessRecord(uid, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !uid) {
+    callback(null)
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, `access/users/${uid}`),
+    (snap) => callback(snap.exists() ? snap.val() : null),
+    () => callback(null)
+  )
+}
+
+export async function registerUserAccessRecord(fbUser, { status = 'pending', note = '' } = {}) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !fbUser?.uid) throw new Error('Firebase no inicializado.')
+  const email = (fbUser.email || '').trim().toLowerCase()
+  const emailKey = sanitizeEmailKey(email)
+  const payload = {
+    uid: fbUser.uid,
+    email,
+    emailKey,
+    displayName: fbUser.displayName || email.split('@')[0] || 'Jugador',
+    photoURL: fbUser.photoURL || '',
+    status,
+    note: note.trim(),
+    requestedAt: Date.now(),
+    updatedAt: Date.now(),
+  }
+  await set(dbRef(db, `access/users/${fbUser.uid}`), payload)
+  return payload
+}
+
+// Solo Admin: escuchar todos los usuarios y solicitudes en tiempo real
+export function subscribeAllAccessUsers(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'access/users'),
+    (snap) => {
+      const val = snap.val()
+      const list = val ? Object.values(val).filter(Boolean) : []
+      list.sort((a, b) => (b.requestedAt || 0) - (a.requestedAt || 0))
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+export async function setUserAccessStatus(targetUid, status) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !targetUid) throw new Error('Firebase no inicializado.')
+  await update(dbRef(db, `access/users/${targetUid}`), {
+    status,
+    updatedAt: Date.now(),
+  })
+}
+
+export async function removeUserAccessRecord(targetUid) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !targetUid) return
+  await remove(dbRef(db, `access/users/${targetUid}`))
+}
+
+// Solo Admin: gestionar lista de correos pre-autorizados (invitaciones)
+export function subscribeAllowedEmails(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'access/allowedEmails'),
+    (snap) => {
+      const val = snap.val()
+      const list = val ? Object.values(val).filter(Boolean) : []
+      list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+export async function addAllowedEmailToCloud(rawEmail, { invitedBy = '', note = '' } = {}) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) throw new Error('Firebase no inicializado.')
+  const email = rawEmail.trim().toLowerCase()
+  if (!email || !email.includes('@')) throw new Error('Ingresa un correo electrónico válido.')
+  const key = sanitizeEmailKey(email)
+
+  await set(dbRef(db, `access/allowedEmails/${key}`), {
+    email,
+    emailKey: key,
+    allowed: true,
+    invitedBy,
+    note: note.trim(),
+    addedAt: Date.now(),
+  })
+
+  // Si ese correo ya había enviado una solicitud pendiente, aprobarlo automáticamente
+  try {
+    const usersSnap = await get(dbRef(db, 'access/users'))
+    if (usersSnap.exists()) {
+      const all = usersSnap.val()
+      for (const [uid, rec] of Object.entries(all)) {
+        if ((rec?.email || '').toLowerCase() === email && rec?.status !== 'approved') {
+          await update(dbRef(db, `access/users/${uid}`), {
+            status: 'approved',
+            updatedAt: Date.now(),
+          })
+        }
+      }
+    }
+  } catch {}
+}
+
+export async function removeAllowedEmailFromCloud(rawEmail) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) return
+  const key = sanitizeEmailKey(rawEmail)
+  await remove(dbRef(db, `access/allowedEmails/${key}`))
 }
 
 // ---------- FUENTES GLOBALES MULTI-CLOUDFLARE / JSON (ADMINISTRADOR) ----------
@@ -105,9 +259,7 @@ export function subscribeGlobalSources(callback) {
       const list = Array.isArray(val) ? val.filter(Boolean) : val ? Object.values(val) : []
       callback(list)
     },
-    () => {
-      callback([])
-    }
+    () => callback([])
   )
 }
 
@@ -146,7 +298,7 @@ export async function saveUserCloudLists(uid, { favorites = [], recent = [], pla
 }
 
 // ---------- GUARDADOS EN LA NUBE (SAVE STATES) ----------
-const MAX_CLOUD_SAVE_BYTES = 3.5 * 1024 * 1024 // 3.5 MB (cubre NES/SNES/GBA/Arcade/Genesis)
+const MAX_CLOUD_SAVE_BYTES = 3.5 * 1024 * 1024
 
 export async function uploadCloudSaveState(uid, gameId, stateBytes, updatedAt = Date.now()) {
   const { ready, db } = ensureFirebase()

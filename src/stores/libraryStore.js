@@ -64,7 +64,7 @@ export const useLibraryStore = defineStore('library', () => {
   const auth = useAuthStore()
 
   const rawGames = ref([])
-  // Fuentes en 3 capas: Fábrica (código/env) + Globales (Firebase RTDB) + Locales (navegador)
+  // Fuentes en 3 capas: Fábrica (código/env) + Globales (Firebase RTDB) + Locales del Admin
   const factorySources = ref(getFactorySources())
   const cloudSources = ref([])
   const localSources = ref(safeParse(STORAGE_LOCAL_SOURCES, []))
@@ -84,13 +84,13 @@ export const useLibraryStore = defineStore('library', () => {
   const pendingSyncCount = ref(0)
   const syncingSaves = ref(false)
 
-  // Credenciales Admin para Workers R2 (soporta una clave global o claves distintas por cada Worker)
+  // Claves ADMIN_KEY de Cloudflare R2 (solo utilizables cuando auth.isAdmin es true)
   const adminKey = ref(sessionStorage.getItem(STORAGE_ADMIN_KEY) || '')
   const workerKeys = ref(safeParse(STORAGE_WORKER_KEYS, {}, sessionStorage))
   const workerAdminUnlocked = ref(false)
 
-  // Admin activo si tiene rol Firebase Admin O si desbloqueó al menos un Worker con ADMIN_KEY
-  const isAdmin = computed(() => auth.isFirebaseAdmin || workerAdminUnlocked.value)
+  // SEGURIDAD v0.6: El rol Admin depende EXCLUSIVAMENTE de auth.isAdmin (nunca accesible a invitados)
+  const isAdmin = computed(() => auth.isAdmin)
 
   const activeGameId = ref(null)
   const detailGameId = ref(null)
@@ -103,7 +103,7 @@ export const useLibraryStore = defineStore('library', () => {
   const loading = ref(false)
   const errorMsg = ref('')
 
-  // Lista combinada y sin duplicados de todas las fuentes configuradas (Multi-Cloudflare + JSONs)
+  // Lista combinada de todas las fuentes configuradas (Multi-Cloudflare + JSONs)
   const allSources = computed(() => {
     const map = new Map()
     for (const s of factorySources.value) {
@@ -112,9 +112,11 @@ export const useLibraryStore = defineStore('library', () => {
     for (const s of cloudSources.value) {
       map.set(s.url, { ...s, originLayer: 'firebase' })
     }
-    for (const s of localSources.value) {
-      if (!map.has(s.url)) {
-        map.set(s.url, { ...s, originLayer: 'local' })
+    if (isAdmin.value) {
+      for (const s of localSources.value) {
+        if (!map.has(s.url)) {
+          map.set(s.url, { ...s, originLayer: 'local' })
+        }
       }
     }
     return Array.from(map.values())
@@ -127,6 +129,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   const games = computed(() =>
     rawGames.value
+      .filter((g) => g.isLocal || auth.canAccessCloudCatalog)
       .map((g) => {
         const ov = overrides.value[g.id]
         const merged = ov ? { ...g, ...ov } : g
@@ -198,11 +201,12 @@ export const useLibraryStore = defineStore('library', () => {
   )
 
   function getKeyForWorker(sourceUrl) {
+    if (!isAdmin.value) return ''
     return workerKeys.value[sourceUrl] || adminKey.value || ''
   }
 
   function persistUserListsToCloud() {
-    if (!auth.isLoggedIn || !isOnline.value) return
+    if (!auth.canAccessCloudCatalog || !isOnline.value) return
     saveUserCloudLists(auth.uid, {
       favorites: favoriteIds.value,
       recent: recentIds.value,
@@ -239,12 +243,15 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
-  // Guarda la edición de un juego en el Worker exacto que lo sirve (soporta múltiples Cloudflare R2)
   async function saveGameAsAdmin(game, patch, coverBlob = null) {
+    if (!game.isLocal && !isAdmin.value) {
+      throw new Error('Solo el Administrador puede editar juegos del catálogo.')
+    }
+
     const targetSource = game.sourceUrl && /^https?:\/\//i.test(game.sourceUrl) ? game.sourceUrl : ''
     const key = getKeyForWorker(targetSource)
 
-    if (targetSource && key && game.supportsWorkerAdmin !== false) {
+    if (isAdmin.value && targetSource && key && game.supportsWorkerAdmin !== false) {
       const finalPatch = { ...patch }
       if (coverBlob) {
         const uploadedUrl = await uploadWorkerCover(targetSource, key, game.id, coverBlob)
@@ -270,8 +277,8 @@ export const useLibraryStore = defineStore('library', () => {
     return { savedToCloud: false, cover: patch.cover }
   }
 
-  // Desbloquea uno o todos los Cloudflare Workers configurados usando ADMIN_KEY
   async function unlockWorkerAdmin(key, specificUrl = '') {
+    if (!isAdmin.value) throw new Error('Solo el Administrador puede usar claves R2.')
     const targets = specificUrl
       ? [specificUrl]
       : workerSources.value.map((s) => s.url)
@@ -318,12 +325,12 @@ export const useLibraryStore = defineStore('library', () => {
     sessionStorage.removeItem(STORAGE_WORKER_KEYS)
   }
 
-  // ---------- GESTIÓN MULTI-CLOUDFLARE Y JSONS (ADMIN) ----------
-  async function addSource({ name, url, type = 'worker', tag = '', saveGlobally = false }) {
+  // ---------- GESTIÓN MULTI-CLOUDFLARE Y JSONS (SOLO ADMIN) ----------
+  async function addSource({ name, url, type = 'worker', tag = '', saveGlobally = true }) {
+    if (!isAdmin.value) throw new Error('Solo el Administrador puede agregar fuentes.')
     const cleanUrl = url.trim()
     if (!cleanUrl) throw new Error('Ingresa una URL válida con https://')
 
-    // Validamos que el Worker o JSON responde correctamente antes de guardarlo
     const detectedType = type || (cleanUrl.toLowerCase().endsWith('.json') ? 'json' : 'worker')
     const newEntry = {
       id: `src-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -340,7 +347,7 @@ export const useLibraryStore = defineStore('library', () => {
       newEntry.name = catalog.name
     }
 
-    if (saveGlobally && auth.firebaseReady && auth.isLoggedIn) {
+    if (saveGlobally && auth.firebaseReady && auth.isAdmin) {
       const updated = [...cloudSources.value.filter((s) => s.url !== cleanUrl), newEntry]
       await saveGlobalSourcesToCloud(updated)
       cloudSources.value = updated
@@ -355,7 +362,8 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function removeSource(source) {
-    if (source.originLayer === 'firebase' && auth.firebaseReady && auth.isLoggedIn) {
+    if (!isAdmin.value) throw new Error('Solo el Administrador puede eliminar fuentes.')
+    if (source.originLayer === 'firebase' && auth.firebaseReady) {
       const updated = cloudSources.value.filter((s) => s.url !== source.url)
       await saveGlobalSourcesToCloud(updated)
       cloudSources.value = updated
@@ -369,8 +377,9 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function toggleSourceEnabled(source) {
+    if (!isAdmin.value) return
     const nextState = source.enabled === false
-    if (source.originLayer === 'firebase' && auth.firebaseReady && auth.isLoggedIn) {
+    if (source.originLayer === 'firebase' && auth.firebaseReady) {
       const updated = cloudSources.value.map((s) =>
         s.url === source.url ? { ...s, enabled: nextState } : s
       )
@@ -392,9 +401,20 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   function persistCatalogSnapshot() {
+    if (!auth.canAccessCloudCatalog) return
     try {
       const remoteOnly = rawGames.value.filter((g) => !g.isLocal)
       localStorage.setItem(STORAGE_CATALOG_CACHE, JSON.stringify(remoteOnly))
+    } catch {}
+  }
+
+  function clearCloudCatalogMemory() {
+    rawGames.value = rawGames.value.filter((g) => g.isLocal)
+    cloudSources.value = []
+    selectedSourceId.value = 'all'
+    lockWorkerAdmin()
+    try {
+      localStorage.removeItem(STORAGE_CATALOG_CACHE)
     } catch {}
   }
 
@@ -405,7 +425,12 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function reloadAllRemoteSources() {
+    if (!auth.canAccessCloudCatalog) {
+      rawGames.value = rawGames.value.filter((g) => g.isLocal)
+      return
+    }
     if (!navigator.onLine) return
+
     loading.value = true
     errorMsg.value = ''
     try {
@@ -509,7 +534,7 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function syncPendingSavesToCloud() {
-    if (!auth.isLoggedIn || !isOnline.value || syncingSaves.value) return 0
+    if (!auth.canAccessCloudCatalog || !isOnline.value || syncingSaves.value) return 0
     syncingSaves.value = true
     let uploaded = 0
     try {
@@ -533,7 +558,7 @@ export const useLibraryStore = defineStore('library', () => {
     let synced = false
     let note = 'Partida guardada en dispositivo'
 
-    if (auth.isLoggedIn && isOnline.value) {
+    if (auth.canAccessCloudCatalog && isOnline.value) {
       try {
         await uploadCloudSaveState(auth.uid, gameId, stateBytes, now)
         synced = true
@@ -553,11 +578,10 @@ export const useLibraryStore = defineStore('library', () => {
   async function loadBestQuickState(gameId) {
     const localRec = await loadQuickState(gameId).catch(() => null)
     let cloudRec = null
-    if (auth.isLoggedIn && isOnline.value) {
+    if (auth.canAccessCloudCatalog && isOnline.value) {
       cloudRec = await downloadCloudSaveState(auth.uid, gameId).catch(() => null)
     }
 
-    // Devuelve siempre la partida más reciente entre local y nube
     if (cloudRec && (!localRec || cloudRec.updatedAt > (localRec.updatedAt || 0))) {
       await saveQuickState(gameId, cloudRec.state, { synced: true, updatedAt: cloudRec.updatedAt }).catch(() => {})
       return { ...cloudRec, fromCloud: true }
@@ -602,6 +626,7 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   function openEdit(game) {
+    if (!game.isLocal && !isAdmin.value) return
     editingGameId.value = game.id
   }
 
@@ -639,85 +664,81 @@ export const useLibraryStore = defineStore('library', () => {
     URL.revokeObjectURL(url)
   }
 
-  async function handleUserSignedIn(fbUser) {
-    if (!fbUser) return
-    // 1. Mezcla favoritos y recientes de Firebase con los locales
-    const cloudLists = await loadUserCloudLists(fbUser.uid).catch(() => null)
-    if (cloudLists) {
-      if (Array.isArray(cloudLists.favorites)) {
-        const mergedFavs = Array.from(new Set([...cloudLists.favorites, ...favoriteIds.value]))
-        favoriteIds.value = mergedFavs
-        localStorage.setItem(STORAGE_FAVS, JSON.stringify(mergedFavs))
-      }
-      if (Array.isArray(cloudLists.recent)) {
-        const mergedRec = Array.from(new Set([...cloudLists.recent, ...recentIds.value])).slice(0, 12)
-        recentIds.value = mergedRec
-        localStorage.setItem(STORAGE_RECENT, JSON.stringify(mergedRec))
-      }
-    }
-    // 2. Sube partidas guardadas mientras estuvo offline
-    await syncPendingSavesToCloud()
-  }
-
   let unsubSources = null
 
-  async function initLibrary() {
-    window.addEventListener('online', () => {
-      isOnline.value = true
-      reloadAllRemoteSources()
-      syncPendingSavesToCloud()
-    })
-    window.addEventListener('offline', () => {
-      isOnline.value = false
-    })
-
-    // 1. Inicializar Firebase Auth
-    auth.initAuth((fbUser) => {
-      if (fbUser) handleUserSignedIn(fbUser)
-    })
-
-    // 2. Restaurar caché para arranque instantáneo / modo offline
+  async function activateAuthorizedCloudSession(fbUser) {
+    // 1. Restaurar caché para arranque instantáneo (especialmente útil si está offline)
     const cached = safeParse(STORAGE_CATALOG_CACHE, [])
-    if (Array.isArray(cached) && cached.length) {
-      rawGames.value = cached
-    }
-    await refreshOfflineStatus()
-
-    // 3. Soportar enlace compartido ?source=https://...
-    const params = new URLSearchParams(window.location.search)
-    const sharedSource = params.get('source')
-    if (sharedSource && !localSources.value.some((s) => s.url === sharedSource)) {
-      localSources.value.push({
-        id: `shared-${Date.now()}`,
-        name: 'Catálogo Compartido',
-        url: sharedSource,
-        type: sharedSource.toLowerCase().endsWith('.json') ? 'json' : 'worker',
-        tag: 'Compartido',
-        enabled: true,
-      })
-      localStorage.setItem(STORAGE_LOCAL_SOURCES, JSON.stringify(localSources.value))
+    if (Array.isArray(cached) && cached.length && rawGames.value.filter((g) => !g.isLocal).length === 0) {
+      rawGames.value = [...rawGames.value.filter((g) => g.isLocal), ...cached]
     }
 
-    // 4. Escuchar fuentes globales multi-Cloudflare/JSON desde Firebase RTDB en tiempo real
-    if (auth.firebaseReady) {
+    // 2. Suscribir a los Workers globales en Firebase en tiempo real (cargan solos en el Hub)
+    if (auth.firebaseReady && !unsubSources) {
       unsubSources = subscribeGlobalSources((list) => {
         cloudSources.value = list
         reloadAllRemoteSources()
       })
     }
 
-    // 5. Cargar fuentes de fábrica + locales
+    // 3. Cargar inmediatamente fuentes de fábrica + locales
     await reloadAllRemoteSources()
 
-    // 6. Revalidar llave Admin de Worker si estaba en sesión
-    if (adminKey.value && workerSources.value.length) {
+    // 4. Sincronizar listas y partidas pendientes
+    if (fbUser && isOnline.value) {
+      const cloudLists = await loadUserCloudLists(fbUser.uid).catch(() => null)
+      if (cloudLists) {
+        if (Array.isArray(cloudLists.favorites)) {
+          const mergedFavs = Array.from(new Set([...cloudLists.favorites, ...favoriteIds.value]))
+          favoriteIds.value = mergedFavs
+          localStorage.setItem(STORAGE_FAVS, JSON.stringify(mergedFavs))
+        }
+        if (Array.isArray(cloudLists.recent)) {
+          const mergedRec = Array.from(new Set([...cloudLists.recent, ...recentIds.value])).slice(0, 12)
+          recentIds.value = mergedRec
+          localStorage.setItem(STORAGE_RECENT, JSON.stringify(mergedRec))
+        }
+      }
+      await syncPendingSavesToCloud()
+    }
+
+    // 5. Revalidar clave Admin de R2 si el Admin ya la había ingresado en esta sesión
+    if (auth.isAdmin && adminKey.value && workerSources.value.length && !workerAdminUnlocked.value) {
       await unlockWorkerAdmin(adminKey.value).catch(() => lockWorkerAdmin())
     }
   }
 
+  async function initLibrary() {
+    window.addEventListener('online', () => {
+      isOnline.value = true
+      if (auth.canAccessCloudCatalog) {
+        reloadAllRemoteSources()
+        syncPendingSavesToCloud()
+      }
+    })
+    window.addEventListener('offline', () => {
+      isOnline.value = false
+    })
+
+    await refreshOfflineStatus()
+
+    // Escucha cambios de sesión y aprobación en tiempo real
+    auth.initAuth(async ({ user: fbUser, canAccess }) => {
+      if (canAccess && fbUser) {
+        await activateAuthorizedCloudSession(fbUser)
+      } else {
+        if (unsubSources) {
+          unsubSources()
+          unsubSources = null
+        }
+        clearCloudCatalogMemory()
+      }
+    })
+  }
+
   function getShareableLink(sourceUrl) {
     const url = new URL(window.location.href)
-    url.searchParams.set('source', sourceUrl)
+    if (sourceUrl) url.searchParams.set('source', sourceUrl)
     return url.toString()
   }
 

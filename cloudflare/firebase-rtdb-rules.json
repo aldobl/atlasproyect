@@ -2,8 +2,25 @@
   "rules": {
     "platform": {
       "sources": {
-        ".read": true,
-        ".write": "auth != null"
+        ".read": "auth != null && (auth.token.email === 'aldobl@outlook.cl' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
+        ".write": "auth != null && auth.token.email === 'aldobl@outlook.cl'"
+      }
+    },
+    "access": {
+      "allowedEmails": {
+        ".read": "auth != null && auth.token.email === 'aldobl@outlook.cl'",
+        ".write": "auth != null && auth.token.email === 'aldobl@outlook.cl'",
+        "$emailKey": {
+          ".read": "auth != null"
+        }
+      },
+      "users": {
+        ".read": "auth != null && auth.token.email === 'aldobl@outlook.cl'",
+        ".write": "auth != null && auth.token.email === 'aldobl@outlook.cl'",
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && newData.child('email').val() === auth.token.email && ((!data.exists() && (newData.child('status').val() === 'pending' || (newData.child('status').val() === 'approved' && root.child('access/allowedEmails/' + newData.child('emailKey').val() + '/allowed').val() === true && root.child('access/allowedEmails/' + newData.child('emailKey').val() + '/email').val() === auth.token.email))) || (data.exists() && (newData.child('status').val() === data.child('status').val() || (data.child('status').val() === 'rejected' && newData.child('status').val() === 'pending'))))"
+        }
       }
     },
     "users": {

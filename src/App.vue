@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useLibraryStore } from './stores/libraryStore'
+import { useAuthStore } from './stores/authStore'
 import Navbar from './components/layout/Navbar.vue'
 import HeroBanner from './components/catalog/HeroBanner.vue'
 import GameCarousel from './components/catalog/GameCarousel.vue'
@@ -10,9 +11,11 @@ import ImportModal from './components/source/ImportModal.vue'
 import LobbyDrawer from './components/lobby/LobbyDrawer.vue'
 import AdminPanelModal from './components/admin/AdminPanelModal.vue'
 import AuthModal from './components/auth/AuthModal.vue'
+import AccessGateCard from './components/auth/AccessGateCard.vue'
 import EmulatorPlayer from './components/emulator/EmulatorPlayer.vue'
 
 const library = useLibraryStore()
+const auth = useAuthStore()
 
 const showImport = ref(false)
 const showLobby = ref(false)
@@ -39,7 +42,16 @@ onMounted(() => {
     />
 
     <main class="mx-auto max-w-7xl px-4 pb-20 pt-6 space-y-10">
+      <!-- Si el usuario NO está autorizado aún (Invitado / Pendiente / Rechazado), mostramos la puerta de acceso -->
+      <AccessGateCard
+        v-if="!auth.canAccessCloudCatalog"
+        @open-auth="showAuth = true"
+        @open-import="showImport = true"
+      />
+
+      <!-- Si está autorizado (Jugador Aprobado o Admin), mostramos el Hero completo del catálogo -->
       <HeroBanner
+        v-else
         :game="library.featuredGame"
         @play="library.launchGame"
         @detail="library.openDetail"
@@ -47,8 +59,9 @@ onMounted(() => {
         @open-admin="showAdmin = true"
       />
 
+      <!-- Carruseles (si es invitado solo vería aquí ROMs que haya cargado manualmente desde su teléfono) -->
       <GameCarousel
-        v-if="library.offlineGames.length"
+        v-if="auth.canAccessCloudCatalog && library.offlineGames.length"
         title="Listos sin Internet (Bóveda Offline)"
         :games="library.offlineGames"
         accent-class="bg-emerald-400"
@@ -58,7 +71,7 @@ onMounted(() => {
       />
 
       <GameCarousel
-        v-if="library.recentGames.length"
+        v-if="auth.canAccessCloudCatalog && library.recentGames.length"
         title="Seguir Jugando"
         :games="library.recentGames"
         accent-class="bg-fuchsia-500"
@@ -69,7 +82,7 @@ onMounted(() => {
       />
 
       <GameCarousel
-        v-if="library.favoriteGames.length"
+        v-if="auth.canAccessCloudCatalog && library.favoriteGames.length"
         title="Mi Lista"
         :games="library.favoriteGames"
         accent-class="bg-amber-400"
@@ -92,7 +105,7 @@ onMounted(() => {
 
     <LobbyDrawer v-if="showLobby" @close="showLobby = false" @open-auth="showAuth = true" />
     <ImportModal v-if="showImport" @close="showImport = false" @open-admin="showAdmin = true" />
-    <AdminPanelModal v-if="showAdmin" @close="showAdmin = false" />
+    <AdminPanelModal v-if="showAdmin && auth.isAdmin" @close="showAdmin = false" />
     <AuthModal v-if="showAuth" @close="showAuth = false" />
 
     <GameDetailModal

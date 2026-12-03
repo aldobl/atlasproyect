@@ -3,7 +3,6 @@ import { ref, reactive } from 'vue'
 import {
   X,
   ShieldCheck,
-  Shield,
   LogOut,
   Cloud,
   Lock,
@@ -15,6 +14,11 @@ import {
   FileJson,
   Copy,
   Check,
+  Users,
+  UserPlus,
+  UserCheck,
+  UserX,
+  Mail,
 } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
@@ -23,14 +27,20 @@ const emit = defineEmits(['close'])
 const library = useLibraryStore()
 const auth = useAuthStore()
 
-const activeTab = ref('sources') // 'sources' | 'keys' | 'stats'
+const activeTab = ref('users') // 'users' | 'sources' | 'keys' | 'stats'
 const keyInput = ref('')
 const selectedWorkerForKey = ref('')
 const checking = ref(false)
 const addingSource = ref(false)
+const invitingEmail = ref(false)
 const statusMsg = ref('')
 const errorMsg = ref('')
-const copiedUrl = ref('')
+const copiedText = ref('')
+
+const inviteForm = reactive({
+  email: '',
+  note: '',
+})
 
 const newSource = reactive({
   name: '',
@@ -40,6 +50,43 @@ const newSource = reactive({
   saveGlobally: true,
 })
 
+async function handleInviteEmail() {
+  if (!inviteForm.email.trim()) return
+  invitingEmail.value = true
+  errorMsg.value = ''
+  statusMsg.value = ''
+  try {
+    await auth.inviteEmail(inviteForm.email, inviteForm.note)
+    statusMsg.value = `Correo autorizado: ${inviteForm.email.trim().toLowerCase()}. Podrá entrar directo al iniciar sesión.`
+    inviteForm.email = ''
+    inviteForm.note = ''
+  } catch (err) {
+    errorMsg.value = err.message
+  } finally {
+    invitingEmail.value = false
+  }
+}
+
+async function handleApprove(u) {
+  errorMsg.value = ''
+  try {
+    await auth.approveUser(u.uid)
+    statusMsg.value = `Acceso aprobado para ${u.email}.`
+  } catch (err) {
+    errorMsg.value = err.message
+  }
+}
+
+async function handleReject(u) {
+  errorMsg.value = ''
+  try {
+    await auth.rejectUser(u.uid)
+    statusMsg.value = `Acceso revocado/rechazado para ${u.email}.`
+  } catch (err) {
+    errorMsg.value = err.message
+  }
+}
+
 async function handleUnlockKey() {
   if (!keyInput.value.trim()) return
   checking.value = true
@@ -47,7 +94,7 @@ async function handleUnlockKey() {
   statusMsg.value = ''
   try {
     const count = await library.unlockWorkerAdmin(keyInput.value.trim(), selectedWorkerForKey.value)
-    statusMsg.value = `Modo Admin R2 desbloqueado en ${count} Worker(s). Ya puedes editar fichas y subir carátulas.`
+    statusMsg.value = `Edición R2 desbloqueada en ${count} Worker(s). Ya puedes editar fichas y subir carátulas.`
     keyInput.value = ''
   } catch (err) {
     errorMsg.value = err.message
@@ -62,15 +109,14 @@ async function handleAddSource() {
   errorMsg.value = ''
   statusMsg.value = ''
   try {
-    const canSaveCloud = Boolean(newSource.saveGlobally && auth.firebaseReady && auth.isLoggedIn)
     const res = await library.addSource({
       name: newSource.name,
       url: newSource.url,
       type: newSource.type,
       tag: newSource.tag,
-      saveGlobally: canSaveCloud,
+      saveGlobally: Boolean(newSource.saveGlobally && auth.firebaseReady),
     })
-    statusMsg.value = `Agregada "${res.entry.name}" (${res.count} juegos)${canSaveCloud ? ' y publicada en Firebase para todos.' : ' en este navegador.'}`
+    statusMsg.value = `Fuente "${res.entry.name}" conectada (${res.count} juegos) y disponible de inmediato en el Hub.`
     newSource.name = ''
     newSource.url = ''
     newSource.tag = ''
@@ -81,11 +127,17 @@ async function handleAddSource() {
   }
 }
 
-async function copyShareLink(url) {
-  const link = library.getShareableLink(url)
-  await navigator.clipboard.writeText(link)
-  copiedUrl.value = url
-  setTimeout(() => (copiedUrl.value = ''), 1800)
+async function copyAppLink() {
+  const url = `${window.location.origin}${window.location.pathname}`
+  await navigator.clipboard.writeText(url)
+  copiedText.value = 'app-link'
+  setTimeout(() => (copiedText.value = ''), 1800)
+}
+
+async function copySourceUrl(url) {
+  await navigator.clipboard.writeText(url)
+  copiedText.value = url
+  setTimeout(() => (copiedText.value = ''), 1800)
 }
 </script>
 
@@ -98,12 +150,11 @@ async function copyShareLink(url) {
       <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
         <div>
           <h2 class="text-lg font-bold text-white flex items-center gap-2">
-            <ShieldCheck v-if="library.isAdmin" class="h-5 w-5 text-amber-400" />
-            <Shield v-else class="h-5 w-5 text-cyan-400" />
+            <ShieldCheck class="h-5 w-5 text-amber-400" />
             Panel Administrador — AtlasProyect
           </h2>
           <p class="text-[11px] text-zinc-400">
-            Administra múltiples Cloudflare Workers, catálogos JSON y claves R2.
+            Control de acceso por correo, múltiples Workers R2 / JSON y edición global.
           </p>
         </div>
         <button @click="emit('close')" class="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer">
@@ -111,13 +162,25 @@ async function copyShareLink(url) {
         </button>
       </div>
 
-      <!-- Pestañas del Panel Admin -->
-      <div class="grid grid-cols-3 gap-2 rounded-xl bg-zinc-900 p-1 text-xs">
+      <!-- Pestañas -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-zinc-900 p-1 text-xs">
+        <button
+          @click="activeTab = 'users'"
+          :class="['relative rounded-lg py-2 font-bold transition cursor-pointer flex items-center justify-center gap-1', activeTab === 'users' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
+        >
+          <Users class="h-3.5 w-3.5" /> Usuarios
+          <span
+            v-if="auth.pendingRequests.length"
+            class="rounded-full bg-red-500 px-1.5 py-0.2 text-[10px] font-black text-white"
+          >
+            {{ auth.pendingRequests.length }}
+          </span>
+        </button>
         <button
           @click="activeTab = 'sources'"
           :class="['rounded-lg py-2 font-bold transition cursor-pointer', activeTab === 'sources' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
         >
-          Fuentes R2 / JSON ({{ library.allSources.length }})
+          Fuentes R2 ({{ library.allSources.length }})
         </button>
         <button
           @click="activeTab = 'keys'"
@@ -133,7 +196,161 @@ async function copyShareLink(url) {
         </button>
       </div>
 
-      <!-- TAB 1: MULTI-CLOUDFLARE R2 Y JSONS -->
+      <!-- TAB 1: USUARIOS, SOLICITUDES Y CORREOS PERMITIDOS -->
+      <div v-if="activeTab === 'users'" class="space-y-5">
+        <!-- Pre-autorizar / Invitar correo -->
+        <form @submit.prevent="handleInviteEmail" class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
+              <UserPlus class="h-4 w-4" /> Autorizar correo (Invitación directa)
+            </p>
+            <button
+              type="button"
+              @click="copyAppLink"
+              class="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 cursor-pointer"
+            >
+              <Check v-if="copiedText === 'app-link'" class="h-3 w-3 text-emerald-400" />
+              <Copy v-else class="h-3 w-3" />
+              {{ copiedText === 'app-link' ? 'Link copiado' : 'Copiar link del salón' }}
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              v-model="inviteForm.email"
+              type="email"
+              required
+              placeholder="correo-amigo@gmail.com"
+              class="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+            />
+            <div class="flex gap-2">
+              <input
+                v-model="inviteForm.note"
+                type="text"
+                placeholder="Nota (ej: Amigo trabajo)"
+                class="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                :disabled="invitingEmail"
+                class="rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-black text-zinc-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+              >
+                Permitir
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <!-- Solicitudes Pendientes -->
+        <div class="space-y-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-amber-300">
+            Solicitudes Pendientes ({{ auth.pendingRequests.length }})
+          </p>
+
+          <div v-if="!auth.pendingRequests.length" class="rounded-xl border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">
+            No hay solicitudes pendientes por revisar.
+          </div>
+
+          <div
+            v-for="u in auth.pendingRequests"
+            :key="u.uid"
+            class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3"
+          >
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-white truncate">{{ u.displayName }} <span class="font-normal text-zinc-400">({{ u.email }})</span></p>
+              <p v-if="u.note" class="text-[11px] text-amber-200/80 mt-0.5">"{{ u.note }}"</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                @click="handleApprove(u)"
+                class="flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+              >
+                <UserCheck class="h-3.5 w-3.5" /> Aprobar
+              </button>
+              <button
+                @click="handleReject(u)"
+                class="flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:bg-red-500/20 cursor-pointer"
+              >
+                <UserX class="h-3.5 w-3.5" /> Rechazar
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Jugadores Aprobados -->
+        <div class="space-y-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-emerald-400">
+            Jugadores Aprobados ({{ auth.approvedPlayers.length }})
+          </p>
+          <div v-if="!auth.approvedPlayers.length" class="text-xs text-zinc-500">
+            Aún no hay otros jugadores aprobados.
+          </div>
+          <div
+            v-for="u in auth.approvedPlayers"
+            :key="u.uid"
+            class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2"
+          >
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-white truncate">{{ u.displayName }}</p>
+              <p class="text-[11px] text-zinc-400 truncate">{{ u.email }}</p>
+            </div>
+            <button
+              @click="handleReject(u)"
+              class="rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:border-red-500/40 hover:text-red-300 cursor-pointer"
+            >
+              Revocar
+            </button>
+          </div>
+        </div>
+
+        <!-- Correos Pre-autorizados (Whitelist) -->
+        <div v-if="auth.allowedEmails.length" class="space-y-2 pt-2 border-t border-zinc-800">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <Mail class="h-3.5 w-3.5 text-cyan-400" /> Correos Pre-autorizados ({{ auth.allowedEmails.length }})
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div
+              v-for="item in auth.allowedEmails"
+              :key="item.emailKey"
+              class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs"
+            >
+              <div class="min-w-0">
+                <p class="truncate font-semibold text-zinc-200">{{ item.email }}</p>
+                <p v-if="item.note" class="truncate text-[10px] text-zinc-500">{{ item.note }}</p>
+              </div>
+              <button
+                @click="auth.revokeInvitedEmail(item.email)"
+                class="rounded p-1 text-zinc-500 hover:text-red-400 cursor-pointer"
+                title="Quitar de lista permitida"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Rechazados / Revocados -->
+        <div v-if="auth.rejectedUsers.length" class="space-y-2 pt-2 border-t border-zinc-800">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-500">
+            Revocados / Rechazados ({{ auth.rejectedUsers.length }})
+          </p>
+          <div
+            v-for="u in auth.rejectedUsers"
+            :key="u.uid"
+            class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/70 bg-zinc-900/30 px-3 py-2 text-xs"
+          >
+            <span class="truncate text-zinc-400">{{ u.email }}</span>
+            <button
+              @click="handleApprove(u)"
+              class="rounded bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-zinc-700 cursor-pointer"
+            >
+              Re-aprobar
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: MULTI-CLOUDFLARE R2 Y JSONS -->
       <div v-if="activeTab === 'sources'" class="space-y-4">
         <form @submit.prevent="handleAddSource" class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
           <p class="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
@@ -169,7 +386,7 @@ async function copyShareLink(url) {
               v-model="newSource.url"
               type="url"
               required
-              placeholder="https://tu-worker-2.workers.dev o https://.../catalog.json"
+              placeholder="https://tu-worker.workers.dev o https://.../catalog.json"
               class="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
             />
             <button
@@ -181,31 +398,19 @@ async function copyShareLink(url) {
             </button>
           </div>
 
-          <label class="flex items-center justify-between text-[11px] text-zinc-400 pt-1">
-            <span>
-              {{
-                auth.firebaseReady && auth.isLoggedIn
-                  ? 'Guardar en Firebase para que aparezca de fábrica a todos los jugadores'
-                  : 'Conecta Firebase e inicia sesión para sincronizar fuentes a todos los jugadores'
-              }}
-            </span>
-            <input
-              v-model="newSource.saveGlobally"
-              type="checkbox"
-              :disabled="!auth.firebaseReady || !auth.isLoggedIn"
-              class="accent-cyan-400 ml-2"
-            />
+          <label class="flex items-center justify-between text-[11px] text-zinc-400 pt-1 cursor-pointer">
+            <span>Publicar en Firebase (se carga automáticamente a todos los jugadores aprobados)</span>
+            <input v-model="newSource.saveGlobally" type="checkbox" class="accent-cyan-400 ml-2" />
           </label>
         </form>
 
-        <!-- Lista de fuentes activas -->
         <div class="space-y-2">
           <p class="text-xs font-bold uppercase tracking-wider text-zinc-400">
-            Servidores conectados ({{ library.allSources.length }})
+            Bóvedas activas en el Hub ({{ library.allSources.length }})
           </p>
 
           <div v-if="!library.allSources.length" class="rounded-xl border border-dashed border-zinc-800 p-5 text-center text-xs text-zinc-500">
-            Aún no hay servidores Cloudflare ni JSONs conectados. Agrega tu primer Worker arriba o configúralo de fábrica en <code class="text-zinc-300">src/config/defaultSources.js</code>.
+            Pega arriba tu primer Cloudflare Worker y se guardará en Firebase para cargar automáticamente apenas inicies sesión.
           </div>
 
           <div
@@ -218,12 +423,7 @@ async function copyShareLink(url) {
                 <Server v-if="src.type !== 'json'" class="h-3.5 w-3.5 text-cyan-400 shrink-0" />
                 <FileJson v-else class="h-3.5 w-3.5 text-amber-400 shrink-0" />
                 <span class="truncate text-xs font-bold text-white">{{ src.name }}</span>
-                <span
-                  v-if="src.tag"
-                  class="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300"
-                >
-                  {{ src.tag }}
-                </span>
+                <span v-if="src.tag" class="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">{{ src.tag }}</span>
                 <span
                   :class="[
                     'rounded px-1.5 py-0.5 text-[9px] font-bold uppercase',
@@ -242,11 +442,11 @@ async function copyShareLink(url) {
 
             <div class="flex items-center gap-1.5 shrink-0">
               <button
-                @click="copyShareLink(src.url)"
+                @click="copySourceUrl(src.url)"
                 class="rounded-lg bg-zinc-800 p-1.5 text-cyan-300 hover:bg-zinc-700 cursor-pointer"
-                title="Copiar link directo"
+                title="Copiar URL"
               >
-                <Check v-if="copiedUrl === src.url" class="h-3.5 w-3.5 text-emerald-400" />
+                <Check v-if="copiedText === src.url" class="h-3.5 w-3.5 text-emerald-400" />
                 <Copy v-else class="h-3.5 w-3.5" />
               </button>
 
@@ -273,10 +473,10 @@ async function copyShareLink(url) {
         </div>
       </div>
 
-      <!-- TAB 2: CLAVE ADMIN_KEY PARA EDITAR FICHAS Y SUBIR COVERS A R2 -->
+      <!-- TAB 3: CLAVE ADMIN_KEY PARA EDITAR FICHAS Y SUBIR COVERS A R2 -->
       <div v-if="activeTab === 'keys'" class="space-y-4">
         <p class="text-xs text-zinc-400 leading-relaxed">
-          Desbloquea la edición directa sobre tus buckets de Cloudflare R2 (subir carátulas WebP, fijar núcleos, VSync y borradores). Si usas la misma <code class="text-cyan-300">ADMIN_KEY</code> en todos tus Workers, deja seleccionado <strong>Todos los Workers</strong>.
+          Desbloquea la escritura directa en tus buckets de Cloudflare R2 para subir carátulas WebP y fijar núcleos/VSync globalmente.
         </p>
 
         <form @submit.prevent="handleUnlockKey" class="space-y-3">
@@ -315,37 +515,40 @@ async function copyShareLink(url) {
 
         <button
           v-if="library.workerAdminUnlocked"
-          @click="library.lockWorkerAdmin(); statusMsg = 'Edición R2 bloqueada.'"
+          @click="library.lockWorkerAdmin(); statusMsg = 'Claves R2 bloqueadas para esta sesión.'"
           class="flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/40 bg-red-500/10 py-2 text-xs font-bold text-red-300 hover:bg-red-500/20 cursor-pointer"
         >
           <LogOut class="h-4 w-4" /> Bloquear claves R2 de esta sesión
         </button>
       </div>
 
-      <!-- TAB 3: RESUMEN -->
+      <!-- TAB 4: RESUMEN -->
       <div v-if="activeTab === 'stats'" class="space-y-4">
-        <div class="grid grid-cols-3 gap-2.5 text-center">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+          <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+            <p class="text-xl font-black text-amber-300">{{ auth.pendingRequests.length }}</p>
+            <p class="text-[11px] text-zinc-400">Pendientes</p>
+          </div>
+          <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+            <p class="text-xl font-black text-emerald-400">{{ auth.approvedPlayers.length }}</p>
+            <p class="text-[11px] text-zinc-400">Jugadores</p>
+          </div>
           <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
             <p class="text-xl font-black text-cyan-300">{{ library.enabledSources.length }}</p>
-            <p class="text-[11px] text-zinc-400">Bóvedas activas</p>
+            <p class="text-[11px] text-zinc-400">Bóvedas R2</p>
           </div>
           <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
             <p class="text-xl font-black text-white">{{ library.games.filter(g => !g.hidden).length }}</p>
             <p class="text-[11px] text-zinc-400">Publicados</p>
           </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
-            <p class="text-xl font-black text-amber-300">{{ library.games.filter(g => g.hidden).length }}</p>
-            <p class="text-[11px] text-zinc-400">Borradores</p>
-          </div>
         </div>
 
         <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs text-zinc-300 space-y-1.5">
           <p class="font-bold text-white flex items-center gap-1.5">
-            <Cloud class="h-4 w-4 text-fuchsia-400" /> Estado de Firebase
+            <Cloud class="h-4 w-4 text-fuchsia-400" /> Sesión Administrativa
           </p>
-          <p>Firebase configurado: <strong :class="auth.firebaseReady ? 'text-emerald-400' : 'text-amber-300'">{{ auth.firebaseReady ? 'Sí' : 'Pendiente' }}</strong></p>
-          <p>Sesión activa: <strong>{{ auth.isLoggedIn ? auth.email : 'Invitado' }}</strong></p>
-          <p>Rol Admin Firebase: <strong :class="auth.isFirebaseAdmin ? 'text-amber-300' : 'text-zinc-400'">{{ auth.isFirebaseAdmin ? 'Autorizado' : 'No configurado para este correo' }}</strong></p>
+          <p>Administrador activo: <strong class="text-amber-300">{{ auth.email }}</strong></p>
+          <p>Escritura en R2 (ADMIN_KEY): <strong :class="library.workerAdminUnlocked ? 'text-emerald-400' : 'text-zinc-400'">{{ library.workerAdminUnlocked ? 'Desbloqueada' : 'Pendiente (ir a Clave R2)' }}</strong></p>
         </div>
       </div>
 

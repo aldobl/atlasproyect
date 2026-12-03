@@ -1,11 +1,13 @@
 <script setup>
 import { ref } from 'vue'
-import { X, Upload, FileJson, Download, AlertTriangle, Shield } from 'lucide-vue-next'
+import { X, Upload, FileJson, Download, AlertTriangle, ShieldCheck } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
+import { useAuthStore } from '../../stores/authStore'
 import { SYSTEMS } from '../../services/coreMapper'
 
 const emit = defineEmits(['close', 'open-admin'])
 const library = useLibraryStore()
+const auth = useAuthStore()
 
 const activeTab = ref('rom')
 const selectedSystem = ref('')
@@ -62,13 +64,14 @@ function handleJsonFile(e) {
   >
     <div class="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-950 p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
-        <h2 class="text-lg font-bold text-white">Cargar tus propias ROMs</h2>
+        <h2 class="text-lg font-bold text-white">Cargar tu propia ROM</h2>
         <button @click="emit('close')" class="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer">
           <X class="h-5 w-5" />
         </button>
       </div>
 
-      <div class="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-zinc-900 p-1 text-xs sm:text-sm">
+      <!-- Pestaña JSON solo visible para Administrador -->
+      <div v-if="auth.isAdmin" class="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-zinc-900 p-1 text-xs sm:text-sm">
         <button
           @click="activeTab = 'rom'"
           :class="['flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition cursor-pointer', activeTab === 'rom' ? 'bg-cyan-500 text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white']"
@@ -79,11 +82,11 @@ function handleJsonFile(e) {
           @click="activeTab = 'json'"
           :class="['flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition cursor-pointer', activeTab === 'json' ? 'bg-cyan-500 text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white']"
         >
-          <FileJson class="h-4 w-4" /> Lista JSON
+          <FileJson class="h-4 w-4" /> JSON (Admin)
         </button>
       </div>
 
-      <!-- Tab 1: ROM Local directa para cualquier jugador -->
+      <!-- ROM Local directa -->
       <div v-if="activeTab === 'rom'" class="mt-5 space-y-4">
         <div>
           <label class="block text-xs font-medium text-zinc-400 mb-1">Consola (auto-detecta incluso dentro de .zip)</label>
@@ -105,24 +108,24 @@ function handleJsonFile(e) {
         <label class="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-700 bg-zinc-900/50 p-7 text-center hover:border-cyan-400 transition">
           <Upload class="h-8 w-8 text-cyan-400 mb-2" />
           <span class="text-sm font-semibold text-white">Elegir ROM(s) desde tu dispositivo</span>
-          <span class="mt-1 text-xs text-zinc-400">Se ejecuta 100% en tu navegador sin subir el archivo a internet</span>
+          <span class="mt-1 text-xs text-zinc-400">Se ejecuta localmente en tu navegador sin subir archivos</span>
           <input type="file" multiple class="hidden" @change="handleRomUpload" />
         </label>
       </div>
 
-      <!-- Tab 2: Subir o respaldar JSON -->
-      <div v-if="activeTab === 'json'" class="mt-5 space-y-4">
+      <!-- JSON solo Admin -->
+      <div v-if="activeTab === 'json' && auth.isAdmin" class="mt-5 space-y-4">
         <label class="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-700 bg-zinc-900/50 p-7 text-center hover:border-cyan-400 transition">
           <FileJson class="h-8 w-8 text-amber-400 mb-2" />
-          <span class="text-sm font-semibold text-white">Cargar archivo catalog.json</span>
-          <span class="mt-1 text-xs text-zinc-400">Importa una lista de juegos propia en esta sesión</span>
+          <span class="text-sm font-semibold text-white">Probar archivo catalog.json local</span>
+          <span class="mt-1 text-xs text-zinc-400">Para guardarlo permanentemente usa Panel Admin → Fuentes R2 / JSON</span>
           <input type="file" accept=".json" class="hidden" @change="handleJsonFile" />
         </label>
 
         <div v-if="library.games.length" class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 flex items-center justify-between gap-3">
           <div>
             <p class="text-xs font-bold text-white">Exportar respaldo JSON</p>
-            <p class="text-[11px] text-zinc-400">Descarga una copia de tu catálogo actual.</p>
+            <p class="text-[11px] text-zinc-400">Descarga una copia del catálogo actual.</p>
           </div>
           <button
             @click="library.exportCatalogJson()"
@@ -133,14 +136,17 @@ function handleJsonFile(e) {
         </div>
       </div>
 
-      <!-- Acceso rápido para el Admin que quiera conectar servidores Cloudflare -->
-      <div class="mt-5 flex items-center justify-between rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3.5 py-2.5 text-xs">
-        <span class="text-zinc-400">¿Quieres añadir servidores Cloudflare R2?</span>
+      <!-- Atajo Panel Admin: SOLO visible si el usuario autenticado ES Admin -->
+      <div
+        v-if="auth.isAdmin"
+        class="mt-5 flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5 text-xs"
+      >
+        <span class="text-zinc-300">Administrar Workers Cloudflare y usuarios</span>
         <button
           @click="emit('close'); emit('open-admin')"
           class="flex items-center gap-1 font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
         >
-          <Shield class="h-3.5 w-3.5" /> Ir a Admin
+          <ShieldCheck class="h-3.5 w-3.5" /> Abrir Panel Admin
         </button>
       </div>
 

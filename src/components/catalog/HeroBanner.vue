@@ -1,6 +1,7 @@
 <script setup>
 import { Play, Upload, Sparkles, Info, Heart, WifiOff } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
+import { useAuthStore } from '../../stores/authStore'
 import { SYSTEMS } from '../../services/coreMapper'
 
 defineProps({
@@ -9,6 +10,7 @@ defineProps({
 
 const emit = defineEmits(['play', 'detail', 'open-import', 'open-admin'])
 const library = useLibraryStore()
+const auth = useAuthStore()
 </script>
 
 <template>
@@ -92,7 +94,7 @@ const library = useLibraryStore()
 
     <div v-else class="relative z-10 max-w-2xl space-y-4">
       <span class="inline-block rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-xs font-bold text-amber-300 uppercase tracking-widest">
-        AtlasProyect v0.5
+        AtlasProyect v0.6
       </span>
       <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white">
         {{ library.isOnline ? 'Tu Salón Arcade Multi-Nube' : 'Sin conexión a internet' }}
@@ -112,6 +114,7 @@ const library = useLibraryStore()
           <Upload class="h-5 w-5" /> Cargar mi ROM
         </button>
         <button
+          v-if="auth.isAdmin"
           @click="emit('open-admin')"
           class="rounded-xl border border-amber-500/40 bg-amber-500/15 px-5 py-3 text-sm font-bold text-amber-300 hover:bg-amber-500/25 transition cursor-pointer"
         >

@@ -77,7 +77,10 @@ function daysLeft(expiresAt) {
               {{ auth.displayName.charAt(0).toUpperCase() }}
             </div>
             <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-bold text-white">{{ auth.displayName }}</p>
+              <div class="flex items-center gap-1.5">
+                <p class="truncate text-sm font-bold text-white">{{ auth.displayName }}</p>
+                <span :class="['rounded border px-1.5 py-0.2 text-[9px] font-bold uppercase', auth.roleBadge.classes]">{{ auth.roleBadge.label }}</span>
+              </div>
               <p class="truncate text-[11px] text-zinc-400">{{ auth.email }}</p>
             </div>
           </div>
@@ -198,7 +201,7 @@ function daysLeft(expiresAt) {
         </div>
       </div>
 
-      <p class="pt-4 text-[11px] text-zinc-500 font-mono">AtlasProyect v0.5 — Firebase + Multi-R2</p>
+      <p class="pt-4 text-[11px] text-zinc-500 font-mono">AtlasProyect v0.6 — Acceso Controlado + Multi-R2</p>
     </aside>
   </div>
 </template>
