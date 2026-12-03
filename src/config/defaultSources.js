@@ -7,15 +7,15 @@
 
 const HARDCODED_FACTORY_SOURCES = [
   // Descomenta y reemplaza con tu(s) Worker(s) reales para que carguen de fábrica sin pegar nada:
-  // {
-  //   id: 'factory-main-r2',
-  //   name: 'Bóveda Principal R2',
-  //   url: 'https://tu-worker-principal.workers.dev',
-  //   type: 'worker',
-  //   tag: 'Principal',
-  //   enabled: true,
-  //   isFactory: true,
-  // },
+  {
+     id: 'Base',
+     name: 'Base Principal',
+     url: 'https://atlasproyect.aldobl.workers.dev',
+   type: 'worker',
+     tag: 'Principal',
+   enabled: true,
+     isFactory: true,
+  },
   // {
   //   id: 'factory-arcade-r2',
   //   name: 'Bóveda Arcade & Extras',

@@ -7,45 +7,75 @@ import {
   loginWithEmail,
   registerWithEmail,
   logoutFirebase,
+  ensureUserAccessRecord,
+  subscribeAccessRequests,
+  setUserAccessStatus,
 } from '../services/firebaseService'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
+  const accessStatus = ref('guest') // 'guest' | 'pending' | 'approved' | 'admin'
+  const accessRequests = ref([])
   const initialized = ref(false)
   const loading = ref(false)
   const errorMsg = ref('')
-  const firebaseReady = computed(() => isFirebaseConfigured())
 
+  const firebaseReady = computed(() => isFirebaseConfigured())
   const isLoggedIn = computed(() => Boolean(user.value))
   const uid = computed(() => user.value?.uid || '')
+  const email = computed(() => (user.value?.email || '').toLowerCase())
   const displayName = computed(
     () => user.value?.displayName || user.value?.email?.split('@')[0] || 'Invitado'
   )
-  const email = computed(() => user.value?.email || '')
   const photoURL = computed(() => user.value?.photoURL || '')
 
-  // Verifica si el correo autenticado en Firebase está en la lista de Administradores
-  const isFirebaseAdmin = computed(() => {
-    if (!user.value?.email) return false
-    if (!ADMIN_EMAILS.length) return false
-    return ADMIN_EMAILS.includes(user.value.email.toLowerCase())
+  const isAdmin = computed(() => {
+    if (!email.value) return false
+    return ADMIN_EMAILS.includes(email.value) || accessStatus.value === 'admin'
   })
 
-  let unsub = null
+  const isApproved = computed(() => isAdmin.value || accessStatus.value === 'approved')
 
-  function initAuth(onChangeCallback = null) {
-    if (unsub) return
-    unsub = subscribeAuth((fbUser) => {
-      user.value = fbUser
-        ? {
-            uid: fbUser.uid,
-            email: fbUser.email || '',
-            displayName: fbUser.displayName || '',
-            photoURL: fbUser.photoURL || '',
-          }
-        : null
+  let unsubAuth = null
+  let unsubRequests = null
+
+  function initAuth(onReadyCallback = null) {
+    if (unsubAuth) return
+    unsubAuth = subscribeAuth(async (fbUser) => {
+      if (unsubRequests) {
+        unsubRequests()
+        unsubRequests = null
+      }
+
+      if (!fbUser) {
+        user.value = null
+        accessStatus.value = 'guest'
+        accessRequests.value = []
+        initialized.value = true
+        if (onReadyCallback) onReadyCallback(null, 'guest')
+        return
+      }
+
+      const cleanEmail = (fbUser.email || '').toLowerCase()
+      user.value = {
+        uid: fbUser.uid,
+        email: cleanEmail,
+        displayName: fbUser.displayName || '',
+        photoURL: fbUser.photoURL || '',
+      }
+
+      const isAdminEmail = ADMIN_EMAILS.includes(cleanEmail)
+      const record = await ensureUserAccessRecord(fbUser, isAdminEmail).catch(() => null)
+      accessStatus.value = isAdminEmail ? 'admin' : record?.status || 'pending'
+
+      if (isAdminEmail) {
+        unsubRequests = subscribeAccessRequests((list) => {
+          accessRequests.value = list
+        })
+      }
+
       initialized.value = true
-      if (onChangeCallback) onChangeCallback(user.value)
+      if (onReadyCallback) onReadyCallback(user.value, accessStatus.value)
     })
   }
 
@@ -88,26 +118,34 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function approveOrRevokeUser(targetUid, nextStatus) {
+    await setUserAccessStatus(targetUid, nextStatus)
+  }
+
   async function signOut() {
     await logoutFirebase()
   }
 
   return {
     user,
+    accessStatus,
+    accessRequests,
     initialized,
     loading,
     errorMsg,
     firebaseReady,
     isLoggedIn,
+    isAdmin,
+    isApproved,
     uid,
-    displayName,
     email,
+    displayName,
     photoURL,
-    isFirebaseAdmin,
     initAuth,
     signInGoogle,
     signInEmail,
     signUpEmail,
+    approveOrRevokeUser,
     signOut,
   }
 })
