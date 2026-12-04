@@ -560,7 +560,7 @@ export function subscribeUserStats(callback) {
   )
 }
 
-// ---------- SALAS MULTIJUGADOR 2P EN TIEMPO REAL (FIREBASE RTDB) ----------
+// ---------- SALAS MULTIJUGADOR 2P PERSISTENTES Y RECONECTABLES (FIREBASE RTDB) ----------
 export function subscribeMultiplayerRooms(callback) {
   const { ready, db } = ensureFirebase()
   if (!ready) {
@@ -575,17 +575,23 @@ export function subscribeMultiplayerRooms(callback) {
       const list = val
         ? Object.values(val)
             .filter(Boolean)
-            // Filtra salas abandonadas de más de 6 horas
-            .filter((r) => !r.createdAt || now - r.createdAt < 6 * 60 * 60 * 1000)
+            .filter((r) => {
+              // Mantiene salas activas hasta 8 horas, o hasta 30 min si el host perdió conexión
+              if (r.createdAt && now - r.createdAt > 8 * 60 * 60 * 1000) return false
+              if (r.hostOnline === false && r.hostDisconnectedAt && now - Number(r.hostDisconnectedAt) > 30 * 60 * 1000) {
+                return false
+              }
+              return true
+            })
         : []
-      list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      list.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
       callback(list)
     },
     () => callback([])
   )
 }
 
-export async function createMultiplayerRoomInCloud({ hostUser, game, core, netplayUrl = '', roomName = '' }) {
+export async function createMultiplayerRoomInCloud({ hostUser, game, core, netplayUrl = '', mode = 'netplay', roomName = '' }) {
   const { ready, db } = ensureFirebase()
   if (!ready || !hostUser?.uid) throw new Error('Inicia sesión para crear una sala 2P.')
 
@@ -600,13 +606,16 @@ export async function createMultiplayerRoomInCloud({ hostUser, game, core, netpl
     hostUid: hostUser.uid,
     hostName: hostUser.displayName || 'Host',
     hostPhoto: hostUser.photoURL || '',
+    hostOnline: true,
+    hostDisconnectedAt: null,
     gameId: game.id,
     gameTitle: game.title,
     gameCover: game.cover || '',
     system: game.system || 'arcade',
     core: core || game.core || '',
     netplayUrl: netplayUrl || '',
-    status: 'open',
+    mode: mode === 'direct' ? 'direct' : 'netplay',
+    status: 'open', // 'open' | 'playing'
     maxPlayers: 2,
     players: {
       [hostUser.uid]: {
@@ -614,16 +623,43 @@ export async function createMultiplayerRoomInCloud({ hostUser, game, core, netpl
         displayName: hostUser.displayName || 'Host',
         photoURL: hostUser.photoURL || '',
         role: 'host',
+        online: true,
         joinedAt: Date.now(),
       },
     },
     createdAt: Date.now(),
+    updatedAt: Date.now(),
   }
 
   await set(roomRef, payload)
-  // Si el anfitrión se desconecta abruptamente, la sala se limpia automáticamente
-  onDisconnect(roomRef).remove().catch(() => {})
+  // En lugar de borrar la sala si se reinicia el navegador, marca al host como reconectando
+  onDisconnect(roomRef)
+    .update({
+      hostOnline: false,
+      hostDisconnectedAt: serverTimestamp(),
+    })
+    .catch(() => {})
   return payload
+}
+
+export async function reclaimHostRoomInCloud(roomId, hostUser) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !hostUser?.uid) return
+  const roomRef = dbRef(db, `rooms/${roomId}`)
+  try {
+    await update(roomRef, {
+      hostOnline: true,
+      hostDisconnectedAt: null,
+      updatedAt: Date.now(),
+      [`players/${hostUser.uid}/online`]: true,
+    })
+    onDisconnect(roomRef)
+      .update({
+        hostOnline: false,
+        hostDisconnectedAt: serverTimestamp(),
+      })
+      .catch(() => {})
+  } catch {}
 }
 
 export async function joinMultiplayerRoomInCloud(roomId, user) {
@@ -636,16 +672,20 @@ export async function joinMultiplayerRoomInCloud(roomId, user) {
     displayName: user.displayName || 'Jugador 2',
     photoURL: user.photoURL || '',
     role: 'guest',
+    online: true,
     joinedAt: Date.now(),
   })
-  onDisconnect(playerRef).remove().catch(() => {})
+  // Si P2 recarga el navegador, marca online=false temporalmente en vez de expulsarlo al instante
+  onDisconnect(playerRef)
+    .update({ online: false, disconnectedAt: serverTimestamp() })
+    .catch(() => {})
 }
 
-export async function leaveMultiplayerRoomInCloud(roomId, uid, isHost = false) {
+export async function leaveMultiplayerRoomInCloud(roomId, uid, closeRoom = false) {
   const { ready, db } = ensureFirebase()
   if (!ready || !roomId || !uid) return
   try {
-    if (isHost) {
+    if (closeRoom) {
       await remove(dbRef(db, `rooms/${roomId}`))
     } else {
       await remove(dbRef(db, `rooms/${roomId}/players/${uid}`))
@@ -665,6 +705,111 @@ export async function sendRoomChatMessageInCloud(roomId, user, text) {
   })
 }
 
+// ---------- SEÑALIZACIÓN 2P DIRECTO (P1 HOST <-> P2 CONTROL REMOTO) ----------
+export async function resetRoomRtcNode(roomId) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId) return
+  try {
+    await remove(dbRef(db, `rooms/${roomId}/rtc`))
+    await remove(dbRef(db, `rooms/${roomId}/liteFrame`))
+    await remove(dbRef(db, `rooms/${roomId}/liteInputs`))
+  } catch {}
+}
+
+export async function registerRoomGuestRtc(roomId, guestUser, mode = 'webrtc') {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !guestUser?.uid) return
+  const gRef = dbRef(db, `rooms/${roomId}/rtc/${guestUser.uid}`)
+  await set(gRef, {
+    uid: guestUser.uid,
+    displayName: guestUser.displayName || 'Jugador 2',
+    mode,
+    sessionNonce: Date.now(),
+    joinedAt: Date.now(),
+  })
+  onDisconnect(gRef).remove().catch(() => {})
+}
+
+export async function updateRoomGuestRtc(roomId, guestUid, patch) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !guestUid) return
+  await update(dbRef(db, `rooms/${roomId}/rtc/${guestUid}`), patch)
+}
+
+export async function pushRoomRtcIce(roomId, guestUid, bucket, candidate) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !guestUid || !candidate) return
+  const cRef = push(dbRef(db, `rooms/${roomId}/rtc/${guestUid}/${bucket}`))
+  await set(cRef, candidate.toJSON ? candidate.toJSON() : candidate)
+}
+
+export function subscribeRoomRtcAll(roomId, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId) return () => {}
+  return onValue(
+    dbRef(db, `rooms/${roomId}/rtc`),
+    (snap) => callback(snap.exists() ? snap.val() : {}),
+    () => callback({})
+  )
+}
+
+export function subscribeRoomRtcSingle(roomId, guestUid, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !guestUid) return () => {}
+  return onValue(
+    dbRef(db, `rooms/${roomId}/rtc/${guestUid}`),
+    (snap) => callback(snap.exists() ? snap.val() : null),
+    () => callback(null)
+  )
+}
+
+export async function removeRoomGuestRtc(roomId, guestUid) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !guestUid) return
+  try {
+    await remove(dbRef(db, `rooms/${roomId}/rtc/${guestUid}`))
+  } catch {}
+}
+
+export async function publishRoomLiteFrame(roomId, img) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !img) return
+  try {
+    await set(dbRef(db, `rooms/${roomId}/liteFrame`), { img, ts: Date.now() })
+  } catch {}
+}
+
+export function subscribeRoomLiteFrame(roomId, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId) return () => {}
+  return onValue(
+    dbRef(db, `rooms/${roomId}/liteFrame`),
+    (snap) => callback(snap.exists() ? snap.val() : null),
+    () => callback(null)
+  )
+}
+
+export async function pushRoomLiteInput(roomId, guestUid, input) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId || !guestUid) return
+  try {
+    await set(dbRef(db, `rooms/${roomId}/liteInputs/${guestUid}`), {
+      index: input.index,
+      pressed: Boolean(input.pressed),
+      seq: Date.now() + Math.random(),
+    })
+  } catch {}
+}
+
+export function subscribeRoomLiteInputs(roomId, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId) return () => {}
+  return onValue(
+    dbRef(db, `rooms/${roomId}/liteInputs`),
+    (snap) => callback(snap.exists() ? snap.val() : {}),
+    () => callback({})
+  )
+}
 
 // ---------- ACTUALIZAR ESTADO DE SALA 2P (ej: 'playing') ----------
 export async function updateMultiplayerRoomStatusInCloud(roomId, status) {

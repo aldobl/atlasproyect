@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
-import { Loader2, Radio, Users, Eye } from 'lucide-vue-next'
+import { Loader2, Radio, Users, Eye, RotateCcw } from 'lucide-vue-next'
 import { useLibraryStore } from './stores/libraryStore'
 import { useAuthStore } from './stores/authStore'
 import { useLobbyStore } from './stores/lobbyStore'
@@ -16,6 +16,7 @@ import AdminPanelModal from './components/admin/AdminPanelModal.vue'
 import AuthModal from './components/auth/AuthModal.vue'
 import AccessGateCard from './components/auth/AccessGateCard.vue'
 import MultiplayerModal from './components/multiplayer/MultiplayerModal.vue'
+import RemotePlayer2View from './components/multiplayer/RemotePlayer2View.vue'
 import RankingModal from './components/ranking/RankingModal.vue'
 import SpectatorModal from './components/streaming/SpectatorModal.vue'
 import EmulatorPlayer from './components/emulator/EmulatorPlayer.vue'
@@ -32,6 +33,22 @@ const showAuth = ref(false)
 const showMultiplayer = ref(false)
 const showRanking = ref(false)
 const crtMode = ref(false)
+
+function resumeMyActiveRoom() {
+  const room = lobby.activeRoom
+  if (!room) return
+  if (lobby.activeRoomMode === 'netplay' || lobby.isHostOfActiveRoom) {
+    const game = library.games.find((g) => g.id === room.gameId)
+    if (game) {
+      library.launchGame(game)
+      return
+    }
+  } else {
+    lobby.enterRemoteP2Play()
+    return
+  }
+  showMultiplayer.value = true
+}
 
 watch(
   () => [auth.canAccessCloudCatalog, lobby.pendingJoinCode],
@@ -92,7 +109,35 @@ onMounted(() => {
           Sincronizando tus bóvedas de juegos...
         </div>
 
-        <!-- Banner de Transmisiones EN VIVO (Ver partida de otro jugador) -->
+        <!-- Banner de RECONEXIÓN si el usuario tiene su propia Sala 2P abierta tras recargar -->
+        <div
+          v-if="auth.canAccessCloudCatalog && lobby.activeRoom && !library.activeGame && !lobby.remoteP2Active"
+          class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-500/50 bg-gradient-to-r from-emerald-500/15 via-zinc-900 to-cyan-500/15 px-4 py-3"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <RotateCcw class="h-4 w-4 text-emerald-400 shrink-0" />
+            <p class="text-xs sm:text-sm font-bold text-white truncate">
+              Tu sala <span class="font-mono text-emerald-300">{{ lobby.activeRoom.code }}</span> sigue activa:
+              <span class="text-cyan-300">{{ lobby.activeRoom.gameTitle }}</span>
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              @click="showMultiplayer = true"
+              class="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-bold text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+            >
+              Ver Sala / Chat
+            </button>
+            <button
+              @click="resumeMyActiveRoom"
+              class="rounded-lg bg-emerald-400 px-3.5 py-1 text-xs font-black text-zinc-950 hover:bg-emerald-300 cursor-pointer"
+            >
+              {{ lobby.isHostOfActiveRoom || lobby.activeRoomMode === 'netplay' ? 'Volver a la Partida' : 'Reconectar como P2' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Banner de Transmisiones EN VIVO -->
         <div
           v-if="auth.canAccessCloudCatalog && streamStore.otherLiveStreams.length"
           @click="streamStore.openSpectator(streamStore.otherLiveStreams[0].hostUid)"
@@ -112,17 +157,20 @@ onMounted(() => {
           </span>
         </div>
 
-        <!-- Banner en vivo de Salas 2P abiertas -->
+        <!-- Banner de otras Salas 2P abiertas -->
         <div
-          v-if="auth.canAccessCloudCatalog && lobby.rooms.length"
+          v-if="auth.canAccessCloudCatalog && lobby.rooms.filter(r => r.id !== lobby.activeRoomId).length"
           @click="showMultiplayer = true"
           class="flex items-center justify-between gap-3 rounded-2xl border border-fuchsia-500/40 bg-gradient-to-r from-fuchsia-500/15 via-zinc-900 to-cyan-500/15 px-4 py-3 cursor-pointer hover:border-fuchsia-400 transition"
         >
           <div class="flex items-center gap-2.5 min-w-0">
             <Radio class="h-4 w-4 text-fuchsia-400 animate-pulse shrink-0" />
             <p class="text-xs sm:text-sm font-bold text-white truncate">
-              {{ lobby.rooms.length }} sala(s) 2P activa(s):
-              <span class="text-cyan-300 font-semibold">{{ lobby.rooms[0].gameTitle }} ({{ lobby.rooms[0].hostName }})</span>
+              Sala 2P disponible:
+              <span class="text-cyan-300 font-semibold">
+                {{ lobby.rooms.find(r => r.id !== lobby.activeRoomId)?.gameTitle }}
+                ({{ lobby.rooms.find(r => r.id !== lobby.activeRoomId)?.hostName }})
+              </span>
             </p>
           </div>
           <span class="shrink-0 inline-flex items-center gap-1 rounded-lg bg-fuchsia-500 px-3 py-1 text-xs font-black text-white">
@@ -226,10 +274,18 @@ onMounted(() => {
         @close="library.closeEdit"
       />
 
+      <!-- Consola Jugador 1 (Local o Host 2P) -->
       <EmulatorPlayer
         v-if="library.activeGame"
         :game="library.activeGame"
         @close="library.closeGame"
+      />
+
+      <!-- Consola Remota Jugador 2 (1-clic sin descargar ROM ni configurar Netplay) -->
+      <RemotePlayer2View
+        v-else-if="lobby.remoteP2Active && lobby.activeRoom"
+        :room="lobby.activeRoom"
+        @close="lobby.exitRemoteP2Play"
       />
     </template>
   </div>

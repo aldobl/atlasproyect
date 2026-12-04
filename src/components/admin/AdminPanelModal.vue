@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, watch } from 'vue'
 import {
   X,
   ShieldCheck,
@@ -26,6 +26,10 @@ import {
   Globe,
   ImagePlus,
   AlertTriangle,
+  Zap,
+  RefreshCw,
+  CheckCircle2,
+  Loader2,
 } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
@@ -42,7 +46,21 @@ const lobby = useLobbyStore()
 
 const activeTab = ref('live') // 'live' | 'upload' | 'users' | 'sources' | 'keys'
 const globalNetplayInput = ref(lobby.globalNetplayUrl || '')
+const selectedMpMode = ref(lobby.adminMultiplayerMode || 'netplay')
 const savingNetplay = ref(false)
+
+watch(
+  () => lobby.globalNetplayUrl,
+  (val) => {
+    if (val && !globalNetplayInput.value) globalNetplayInput.value = val
+  }
+)
+watch(
+  () => lobby.adminMultiplayerMode,
+  (val) => {
+    selectedMpMode.value = val || 'netplay'
+  }
+)
 
 // Estado subida de ROM directa a R2
 const uploadForm = reactive({
@@ -161,13 +179,34 @@ async function handleUploadRom() {
   }
 }
 
+async function handleSelectMultiplayerMode(mode) {
+  selectedMpMode.value = mode
+  savingNetplay.value = true
+  errorMsg.value = ''
+  statusMsg.value = ''
+  try {
+    await lobby.saveGlobalMultiplayerMode(mode)
+    statusMsg.value =
+      mode === 'netplay'
+        ? 'Motor 2P cambiado a Render Netplay (60 FPS + Audio nativo) para todos los jugadores.'
+        : 'Motor 2P cambiado a 2P Directo WebRTC (1 clic sin servidor externo) para todos los jugadores.'
+  } catch (err) {
+    errorMsg.value = err.message
+  } finally {
+    savingNetplay.value = false
+  }
+}
+
 async function handleSaveGlobalNetplay() {
   savingNetplay.value = true
   errorMsg.value = ''
   statusMsg.value = ''
   try {
-    await lobby.saveGlobalNetplayUrl(globalNetplayInput.value)
-    statusMsg.value = 'Servidor Netplay 2P guardado en Firebase para todos los jugadores.'
+    await lobby.saveGlobalMultiplayerSettings({
+      mode: selectedMpMode.value,
+      netplayUrl: globalNetplayInput.value,
+    })
+    statusMsg.value = 'Configuración de Motor 2P y servidor Render guardada globalmente.'
   } catch (err) {
     errorMsg.value = err.message
   } finally {
@@ -707,30 +746,136 @@ async function copySourceUrl(url) {
           </div>
         </div>
 
-        <!-- Servidor Netplay WebRTC Global (2P Online para todos) -->
-        <form @submit.prevent="handleSaveGlobalNetplay" class="rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/5 p-4 space-y-2.5">
-          <p class="text-xs font-bold uppercase tracking-wider text-fuchsia-300 flex items-center gap-1.5">
-            <Globe class="h-4 w-4" /> Servidor Netplay 2P Global (WebRTC)
-          </p>
-          <p class="text-[11px] text-zinc-400">
-            Configúralo una vez aquí y todos tus jugadores aprobados podrán jugar Salas 2P sin pegar enlaces.
-          </p>
-          <div class="flex gap-2">
-            <input
-              v-model="globalNetplayInput"
-              type="url"
-              placeholder="https://tu-netplay-server.onrender.com"
-              class="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-fuchsia-400 focus:outline-none"
-            />
-            <button
-              type="submit"
-              :disabled="savingNetplay"
-              class="rounded-lg bg-fuchsia-600 px-4 py-2 text-xs font-bold text-white hover:bg-fuchsia-500 disabled:opacity-50 cursor-pointer"
+        <!-- MOTOR MULTIJUGADOR 2P HÍBRIDO (CONTROL EXCLUSIVO ADMIN) -->
+        <div class="rounded-xl border border-fuchsia-500/35 bg-fuchsia-500/5 p-4 space-y-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-bold uppercase tracking-wider text-fuchsia-300 flex items-center gap-1.5">
+                <Globe class="h-4 w-4" /> Motor Multijugador 2P (Control Admin)
+              </p>
+              <p class="text-[11px] text-zinc-400 mt-0.5">
+                Elige cómo funcionan las Salas 2P para toda la plataforma. Los jugadores no ven menús técnicos.
+              </p>
+            </div>
+            <span
+              :class="[
+                'shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase',
+                lobby.effectiveMultiplayerMode === 'netplay'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40',
+              ]"
             >
-              Guardar
+              Activo: {{ lobby.effectiveMultiplayerMode === 'netplay' ? 'Render Netplay' : '2P Directo' }}
+            </span>
+          </div>
+
+          <!-- Selector de 2 tarjetas exclusivo Admin -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              :disabled="savingNetplay"
+              @click="handleSelectMultiplayerMode('netplay')"
+              :class="[
+                'rounded-xl border p-3 text-left transition cursor-pointer',
+                selectedMpMode === 'netplay'
+                  ? 'border-fuchsia-400 bg-fuchsia-500/15 shadow-lg shadow-fuchsia-500/10'
+                  : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700',
+              ]"
+            >
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-black text-white flex items-center gap-1.5">
+                  <Globe class="h-3.5 w-3.5 text-fuchsia-400" /> Render Netplay
+                </span>
+                <span class="rounded bg-emerald-500/20 px-1.5 py-0.2 text-[9px] font-bold text-emerald-300">
+                  Recomendado
+                </span>
+              </div>
+              <p class="text-[11px] text-zinc-400 mt-1 leading-relaxed">
+                60 FPS nativos, audio en ambos celulares, mínimos datos y no calienta el teléfono del Host.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              :disabled="savingNetplay"
+              @click="handleSelectMultiplayerMode('direct')"
+              :class="[
+                'rounded-xl border p-3 text-left transition cursor-pointer',
+                selectedMpMode === 'direct'
+                  ? 'border-cyan-400 bg-cyan-500/15 shadow-lg shadow-cyan-500/10'
+                  : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700',
+              ]"
+            >
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-black text-white flex items-center gap-1.5">
+                  <Zap class="h-3.5 w-3.5 text-cyan-400" /> 2P Directo (1 Clic)
+                </span>
+                <span class="rounded bg-zinc-800 px-1.5 py-0.2 text-[9px] font-bold text-zinc-300">
+                  Sin Render
+                </span>
+              </div>
+              <p class="text-[11px] text-zinc-400 mt-1 leading-relaxed">
+                El Host transmite video P2P y P2 entra directo sin bajar ROM. Ideal si P2 tiene celular básico.
+              </p>
             </button>
           </div>
-        </form>
+
+          <!-- URL de Render + Botón Despertar -->
+          <form @submit.prevent="handleSaveGlobalNetplay" class="space-y-2 pt-1 border-t border-zinc-800/80">
+            <label class="block text-[11px] font-semibold text-zinc-300">
+              URL de tu servidor Netplay en Render
+            </label>
+            <div class="flex gap-2">
+              <input
+                v-model="globalNetplayInput"
+                type="url"
+                placeholder="https://atlas-netplay.onrender.com"
+                class="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:border-fuchsia-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                :disabled="savingNetplay"
+                class="rounded-lg bg-fuchsia-600 px-4 py-2 text-xs font-bold text-white hover:bg-fuchsia-500 disabled:opacity-50 cursor-pointer"
+              >
+                Guardar
+              </button>
+            </div>
+
+            <div
+              v-if="selectedMpMode === 'netplay' && !lobby.effectiveNetplayUrl"
+              class="flex items-center gap-1.5 text-[11px] text-amber-300"
+            >
+              <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+              <span>Pega y guarda tu URL de Render arriba; mientras esté vacía se usará 2P Directo como respaldo.</span>
+            </div>
+
+            <div
+              v-else-if="lobby.effectiveNetplayUrl"
+              class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-[11px]"
+            >
+              <span class="flex items-center gap-1.5 text-zinc-300">
+                <Loader2 v-if="lobby.netplayWakeState === 'waking'" class="h-3.5 w-3.5 text-amber-400 animate-spin" />
+                <CheckCircle2 v-else-if="lobby.netplayWakeState === 'ready'" class="h-3.5 w-3.5 text-emerald-400" />
+                <Globe v-else class="h-3.5 w-3.5 text-zinc-400" />
+                {{
+                  lobby.netplayWakeState === 'waking'
+                    ? 'Despertando Render...'
+                    : lobby.netplayWakeState === 'ready'
+                      ? 'Render despierto y listo'
+                      : 'Listo para despertar'
+                }}
+              </span>
+              <button
+                type="button"
+                @click="lobby.wakeNetplayServer(true)"
+                class="flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-zinc-700 cursor-pointer"
+              >
+                <RefreshCw :class="['h-3 w-3', lobby.netplayWakeState === 'waking' ? 'animate-spin' : '']" />
+                Probar / Despertar
+              </button>
+            </div>
+          </form>
+        </div>
 
       </div>
 

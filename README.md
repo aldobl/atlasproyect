@@ -1,13 +1,10 @@
-# AtlasProyect v0.9 — Salas 2P Reales, Streaming En Vivo y Chat en Partida
+# AtlasProyect v0.11 — Motor 2P Híbrido Controlado por Admin (Render Netplay / 2P Directo)
 
-## Novedades v0.9
-- **Multiplayer 2P corregido y con Auto-Wake:**
-  - Configura correctamente `window.EJS_netplayServer` y mantiene desbloqueada la barra de Netplay dentro del emulador en sesiones 2P.
-  - Despierta automáticamente tu servidor Netplay en Render al abrir el modal de Salas o lanzar 2P y envía pulsos cada 8 minutos durante la partida.
-  - Guía integrada de 1 línea para P1 y P2 dentro de la partida y notificación cuando el Host ya lanzó el juego.
-- **Chat cómodo y en tiempo real (`ChatPanel.vue`):**
-  - Burbujas diferenciadas, hora, auto-scroll y botones de respuesta rápida de 1 toque para celular.
-  - Disponible en **Chat General del Salón**, **Chat de Sala 2P**, **Chat de Transmisión En Vivo** y como **panel flotante dentro del emulador** con contador de mensajes sin leer.
-- **Ver Partidas En Vivo (`streamService.js` + `SpectatorModal.vue`):**
-  - Cualquier jugador puede tocar **Transmitir** dentro de su juego para compartir su pantalla a 24 FPS mediante WebRTC P2P (`canvas.captureStream`) señalizado vía Firebase (sin pagar servidores de video).
-  - Incluye respaldo **Modo Ligero** (fotogramas WebP bajo demanda) para redes móviles 4G/5G restrictivas, pantalla completa y chat en directo con los espectadores.
+## Novedades v0.11
+- **Control Híbrido 2P exclusivo del Administrador (`AdminPanelModal.vue` → Fuentes):**
+  - El Admin elige desde Firebase (`platform/settings/multiplayerMode`) si toda la plataforma usa **Render Netplay** (60 FPS nativos, audio en ambos equipos, mínimos datos y sin calentar el celular del Host) o **2P Directo WebRTC** (1 clic sin servidor externo).
+  - Cero menús técnicos para los jugadores: solo crean o entran a una sala y AtlasProyect aplica automáticamente el motor activo.
+- **Botón "Conectar 2P" garantizado en la barra superior (`EmulatorPlayer.vue`):**
+  - En modo Render Netplay, un botón directo en la barra superior de AtlasProyect abre el cuadro Netplay de EmulatorJS con 1 toque (resolviendo que la barra interna del emulador se oculte en móvil), mientras mantiene bloqueados los ajustes, trucos y configuraciones peligrosas del emulador.
+  - Incluye Auto-Wake y Keep-Alive cada 8 minutos para el servidor Render.
+- **Conserva todas las mejoras previas:** Salas persistentes con reconexión automática, pantalla de carga única, Streaming En Vivo con espectador + Modo Ligero, Chat In-Game, Ranking del Salón y Subida directa de ROMs a R2.

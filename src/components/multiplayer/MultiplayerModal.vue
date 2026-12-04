@@ -7,16 +7,14 @@ import {
   Play,
   Copy,
   Check,
-  Globe,
   Gamepad2,
   LogOut,
-  AlertTriangle,
   Radio,
   MessageSquare,
   Eye,
-  RefreshCw,
-  CheckCircle2,
+  Globe,
   Loader2,
+  CheckCircle2,
 } from 'lucide-vue-next'
 import { useLobbyStore } from '../../stores/lobbyStore'
 import { useLibraryStore } from '../../stores/libraryStore'
@@ -31,7 +29,6 @@ const library = useLibraryStore()
 const auth = useAuthStore()
 const streamStore = useStreamStore()
 
-// 'rooms' | 'create' | 'active' | 'live' | 'chat'
 const activeTab = ref(lobby.activeRoom ? 'active' : 'rooms')
 const selectedGameId = ref('')
 const roomName = ref('')
@@ -49,9 +46,10 @@ const activeRoomPlayers = computed(() => {
   return Object.values(map).filter(Boolean)
 })
 
+const isNetplayActive = computed(() => lobby.activeRoomMode === 'netplay')
+
 onMounted(() => {
-  // Despierta automáticamente el servidor Render al abrir el modal de Salas
-  if (lobby.effectiveNetplayUrl) {
+  if (lobby.effectiveMultiplayerMode === 'netplay' && lobby.effectiveNetplayUrl) {
     lobby.wakeNetplayServer(false)
   }
 })
@@ -75,11 +73,25 @@ async function handleCreateRoom() {
   }
 }
 
-async function handleJoinRoom(room) {
+async function handleJoinRoom(room, autoEnterPlay = false) {
   busy.value = true
   errMsg.value = ''
   try {
     await lobby.joinRoom(room)
+    const mode = room.mode === 'direct' ? 'direct' : lobby.effectiveMultiplayerMode
+    if (autoEnterPlay && room.hostUid !== auth.uid && room.status === 'playing') {
+      if (mode === 'direct') {
+        lobby.enterRemoteP2Play()
+        emit('close')
+        return
+      }
+      const game = library.games.find((g) => g.id === room.gameId)
+      if (game) {
+        emit('close')
+        library.launchGame(game)
+        return
+      }
+    }
     activeTab.value = 'active'
   } catch (err) {
     errMsg.value = err.message
@@ -106,12 +118,21 @@ async function handleJoinByCode() {
 async function launchActiveRoomGame() {
   const room = lobby.activeRoom
   if (!room) return
+
+  // Modo Directo (cuando el Admin activó 2P Directo): P2 entra al visor remoto sin bajar ROM
+  if (!isNetplayActive.value && !lobby.isHostOfActiveRoom) {
+    lobby.enterRemoteP2Play()
+    emit('close')
+    return
+  }
+
+  // Modo Render Netplay (para P1 y P2) o Host de Modo Directo: lanza el emulador local
   const game = library.games.find((g) => g.id === room.gameId)
   if (!game) {
     errMsg.value = 'No se encontró este juego en tus bóvedas activas.'
     return
   }
-  if (lobby.effectiveNetplayUrl) {
+  if (isNetplayActive.value) {
     lobby.wakeNetplayServer(false)
   }
   if (lobby.isHostOfActiveRoom) {
@@ -145,60 +166,32 @@ async function leaveRoom() {
     @click.self="emit('close')"
   >
     <div class="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 shadow-2xl space-y-4">
-      <!-- Encabezado -->
+      <!-- Encabezado limpio sin opciones técnicas -->
       <div class="flex items-center justify-between border-b border-zinc-800 pb-3 shrink-0">
         <div>
           <h2 class="text-lg font-bold text-white flex items-center gap-2">
             <Users class="h-5 w-5 text-fuchsia-400" />
             Salón Social · 2P, En Vivo y Chat
           </h2>
-          <p class="text-[11px] text-zinc-400">
-            Juega de a dos online, mira partidas en directo o conversa en el salón.
+          <p class="text-[11px] text-zinc-400 flex items-center gap-1.5">
+            <span>Crea o únete a una sala para jugar con amigos.</span>
+            <span
+              v-if="lobby.effectiveMultiplayerMode === 'netplay' && lobby.netplayWakeState === 'waking'"
+              class="inline-flex items-center gap-1 text-amber-300 font-semibold"
+            >
+              <Loader2 class="h-3 w-3 animate-spin" /> Preparando servidor...
+            </span>
+            <span
+              v-else-if="lobby.effectiveMultiplayerMode === 'netplay' && lobby.netplayWakeState === 'ready'"
+              class="inline-flex items-center gap-1 text-emerald-400 font-semibold"
+            >
+              <CheckCircle2 class="h-3 w-3" /> Servidor listo
+            </span>
           </p>
         </div>
         <button @click="emit('close')" class="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer">
           <X class="h-5 w-5" />
         </button>
-      </div>
-
-      <!-- Estado automático del Servidor Netplay (Auto-Wake Render) -->
-      <div
-        v-if="lobby.effectiveNetplayUrl"
-        class="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-xs shrink-0"
-      >
-        <div class="flex items-center gap-2 min-w-0">
-          <Loader2 v-if="lobby.netplayWakeState === 'waking'" class="h-3.5 w-3.5 text-amber-400 animate-spin shrink-0" />
-          <CheckCircle2 v-else-if="lobby.netplayWakeState === 'ready'" class="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-          <Globe v-else class="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-          <span class="truncate text-zinc-300">
-            <strong class="text-white">Servidor Netplay 2P:</strong>
-            {{
-              lobby.netplayWakeState === 'waking'
-                ? 'Despertando Render automáticamente...'
-                : lobby.netplayWakeState === 'ready'
-                  ? 'Activo y listo para conectar'
-                  : 'En espera'
-            }}
-          </span>
-        </div>
-        <button
-          @click="lobby.wakeNetplayServer(true)"
-          class="flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-zinc-700 cursor-pointer shrink-0"
-          title="Enviar pulso para mantener despierto a Render"
-        >
-          <RefreshCw :class="['h-3 w-3', lobby.netplayWakeState === 'waking' ? 'animate-spin' : '']" />
-          Despertar
-        </button>
-      </div>
-
-      <div
-        v-else
-        class="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200 shrink-0"
-      >
-        <AlertTriangle class="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-        <p class="text-[11px] leading-relaxed">
-          Falta pegar tu URL de Render en <strong>Admin → Fuentes → Servidor Netplay 2P Global</strong> para activar los controles 2P online. El chat y el streaming en vivo sí funcionan ya mismo.
-        </p>
       </div>
 
       <!-- Pestañas -->
@@ -236,7 +229,7 @@ async function leaveRoom() {
         </button>
       </div>
 
-      <!-- Contenido desplazable -->
+      <!-- Contenido -->
       <div class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5">
         <!-- TAB 1: SALAS ACTIVAS -->
         <div v-if="activeTab === 'rooms'" class="space-y-4">
@@ -259,7 +252,7 @@ async function leaveRoom() {
           <div v-if="!lobby.rooms.length" class="rounded-2xl border border-dashed border-zinc-800 p-7 text-center space-y-2">
             <Gamepad2 class="mx-auto h-9 w-9 text-zinc-600" />
             <p class="text-sm font-bold text-zinc-300">No hay salas 2P abiertas ahora</p>
-            <p class="text-xs text-zinc-500">Crea una sala en "Crear" y comparte el código o el link.</p>
+            <p class="text-xs text-zinc-500">Crea una sala en "Crear" y comparte el código o el link con tu amigo.</p>
           </div>
 
           <div v-else class="space-y-2.5">
@@ -274,7 +267,7 @@ async function leaveRoom() {
                   <Gamepad2 v-else class="h-5 w-5 text-cyan-400" />
                 </div>
                 <div class="min-w-0">
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="rounded bg-fuchsia-500/20 border border-fuchsia-500/40 px-1.5 py-0.2 font-mono text-[10px] font-bold text-fuchsia-300">
                       {{ room.code }}
                     </span>
@@ -283,6 +276,12 @@ async function leaveRoom() {
                       class="rounded bg-emerald-500/20 px-1.5 py-0.2 text-[10px] font-bold text-emerald-300"
                     >
                       En partida
+                    </span>
+                    <span
+                      v-if="room.hostOnline === false"
+                      class="rounded bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-bold text-amber-300"
+                    >
+                      Host reconectando...
                     </span>
                   </div>
                   <p class="truncate text-sm font-bold text-white mt-0.5">{{ room.gameTitle }}</p>
@@ -293,19 +292,19 @@ async function leaveRoom() {
               </div>
 
               <button
-                @click="handleJoinRoom(room)"
+                @click="handleJoinRoom(room, true)"
                 class="shrink-0 rounded-xl bg-cyan-400 px-4 py-2 text-xs font-black text-zinc-950 hover:bg-cyan-300 cursor-pointer"
               >
-                Entrar
+                {{ room.hostUid === auth.uid ? 'Volver' : room.status === 'playing' ? 'Jugar 2P' : 'Entrar' }}
               </button>
             </div>
           </div>
         </div>
 
-        <!-- TAB 2: CREAR SALA -->
+        <!-- TAB 2: CREAR SALA (simple y limpio, sin menús de modo para usuarios) -->
         <form v-if="activeTab === 'create'" @submit.prevent="handleCreateRoom" class="space-y-4">
           <div>
-            <label class="block text-xs font-semibold text-zinc-400 mb-1">Juego compatible con 2P Online</label>
+            <label class="block text-xs font-semibold text-zinc-400 mb-1">Juego para 2 Jugadores</label>
             <select
               v-model="selectedGameId"
               required
@@ -334,11 +333,11 @@ async function leaveRoom() {
             :disabled="busy || !multiplayerGames.length"
             class="w-full rounded-xl bg-gradient-to-r from-fuchsia-500 to-cyan-400 py-3 text-sm font-black text-zinc-950 hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
-            {{ busy ? 'Creando sala...' : 'Crear Sala 2P y Obtener Código' }}
+            {{ busy ? 'Creando sala...' : 'Crear Sala 2P' }}
           </button>
         </form>
 
-        <!-- TAB 3: MI SALA ACTIVA + CHAT CÓMODO -->
+        <!-- TAB 3: MI SALA ACTIVA -->
         <div v-if="activeTab === 'active' && lobby.activeRoom" class="space-y-3.5">
           <div class="rounded-2xl border border-fuchsia-500/40 bg-fuchsia-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -349,8 +348,19 @@ async function leaveRoom() {
                 <span class="text-xs font-bold text-fuchsia-200">{{ lobby.activeRoom.name }}</span>
               </div>
               <h3 class="text-base sm:text-lg font-black text-white mt-1">{{ lobby.activeRoom.gameTitle }}</h3>
-              <p v-if="lobby.activeRoom.status === 'playing' && !lobby.isHostOfActiveRoom" class="text-[11px] font-bold text-emerald-300 mt-0.5">
-                ¡{{ lobby.activeRoom.hostName }} ya lanzó la partida! Toca "Lanzar 2P" para unirte.
+              <p class="text-[11px] text-emerald-300 mt-0.5 font-semibold flex items-center gap-1">
+                <Globe v-if="isNetplayActive" class="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                <span>
+                  {{
+                    isNetplayActive
+                      ? lobby.isHostOfActiveRoom
+                        ? 'Al entrar, toca "Conectar 2P" arriba para abrir tu sala.'
+                        : `Al entrar, toca "Conectar 2P" arriba y únete a ${lobby.activeRoom.hostName}.`
+                      : lobby.isHostOfActiveRoom
+                        ? 'Eres P1 (Host) · Tu amigo se conectará directo a tu pantalla.'
+                        : 'Entra directo como Jugador 2 con tus controles listos.'
+                  }}
+                </span>
               </p>
             </div>
 
@@ -367,15 +377,10 @@ async function leaveRoom() {
                 @click="launchActiveRoomGame"
                 class="flex items-center gap-1.5 rounded-xl bg-cyan-400 px-4 py-2 text-xs font-black text-zinc-950 hover:bg-cyan-300 cursor-pointer"
               >
-                <Play class="h-4 w-4 fill-current" /> Lanzar 2P
+                <Play class="h-4 w-4 fill-current" />
+                {{ lobby.isHostOfActiveRoom ? 'Jugar 2P' : isNetplayActive ? 'Jugar 2P' : 'Entrar como P2' }}
               </button>
             </div>
-          </div>
-
-          <!-- Guía rápida de conexión Netplay -->
-          <div class="rounded-xl border border-cyan-500/30 bg-cyan-500/5 px-3 py-2 text-[11px] text-cyan-100 leading-relaxed">
-            <strong>Cómo enlazar los mandos:</strong> Ambos pulsan <strong>Lanzar 2P</strong> → dentro del emulador tocan el ícono <strong>🌐 Netplay</strong> abajo →
-            <strong>P1</strong> crea la sala con el código <code class="font-mono text-cyan-300">{{ lobby.activeRoom.code }}</code> y <strong>P2</strong> toca <strong>Join</strong>. (El chat sigue disponible dentro del juego).
           </div>
 
           <!-- Jugadores en sala -->
@@ -385,19 +390,19 @@ async function leaveRoom() {
               :key="pl.uid"
               class="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs"
             >
-              <span class="h-2 w-2 rounded-full bg-emerald-400"></span>
+              <span :class="['h-2 w-2 rounded-full', pl.online === false ? 'bg-amber-400' : 'bg-emerald-400']"></span>
               <span class="font-bold text-white">{{ pl.displayName }}</span>
               <span class="text-[10px] text-zinc-400 uppercase">{{ pl.role === 'host' ? 'P1 Host' : 'P2' }}</span>
             </div>
           </div>
 
-          <!-- Chat de Sala reutilizable -->
+          <!-- Chat de Sala -->
           <div class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3">
             <ChatPanel
               :messages="lobby.activeRoomMessages"
               :compact="true"
               placeholder="Escribe a tu compañero de sala..."
-              empty-text="Coordina aquí con tu amigo antes de lanzar 2P."
+              empty-text="Coordina aquí antes o durante la partida."
               @send="lobby.sendChatMessage"
             />
           </div>
@@ -407,20 +412,20 @@ async function leaveRoom() {
             class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 py-2 text-xs font-bold text-red-300 hover:bg-red-500/20 cursor-pointer"
           >
             <LogOut class="h-3.5 w-3.5" />
-            {{ lobby.isHostOfActiveRoom ? 'Cerrar Sala 2P' : 'Salir de la Sala' }}
+            {{ lobby.isHostOfActiveRoom ? 'Cerrar Sala 2P definitivamente' : 'Salir de la Sala' }}
           </button>
         </div>
 
-        <!-- TAB 4: TRANSMISIONES EN VIVO (ESPECTADOR) -->
+        <!-- TAB 4: TRANSMISIONES EN VIVO -->
         <div v-if="activeTab === 'live'" class="space-y-3">
           <p class="text-xs text-zinc-400">
-            Mira la partida de otro jugador en tiempo real. Para transmitir tu propia partida, abre cualquier juego y toca el botón <strong>En Vivo</strong> en la barra superior.
+            Mira la partida de otro jugador en tiempo real. Para transmitir tu propia partida, abre cualquier juego y toca <strong>Transmitir</strong> arriba.
           </p>
 
           <div v-if="!streamStore.liveStreams.length" class="rounded-2xl border border-dashed border-zinc-800 p-7 text-center space-y-2">
             <Radio class="mx-auto h-9 w-9 text-zinc-600" />
             <p class="text-sm font-bold text-zinc-300">Nadie está transmitiendo ahora</p>
-            <p class="text-xs text-zinc-500">Cuando alguien active "En Vivo" en su juego, aparecerá aquí para verlo en directo.</p>
+            <p class="text-xs text-zinc-500">Cuando alguien active "Transmitir" en su juego, aparecerá aquí.</p>
           </div>
 
           <div v-else class="space-y-2.5">
@@ -460,7 +465,7 @@ async function leaveRoom() {
           </div>
         </div>
 
-        <!-- TAB 5: CHAT GENERAL DEL SALÓN -->
+        <!-- TAB 5: CHAT GENERAL -->
         <div v-if="activeTab === 'chat'" class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3">
           <ChatPanel
             :messages="lobby.generalMessages"
