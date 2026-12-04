@@ -1,9 +1,10 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
-import { Loader2, Radio, Users } from 'lucide-vue-next'
+import { Loader2, Radio, Users, Eye } from 'lucide-vue-next'
 import { useLibraryStore } from './stores/libraryStore'
 import { useAuthStore } from './stores/authStore'
 import { useLobbyStore } from './stores/lobbyStore'
+import { useStreamStore } from './stores/streamStore'
 import Navbar from './components/layout/Navbar.vue'
 import HeroBanner from './components/catalog/HeroBanner.vue'
 import GameCarousel from './components/catalog/GameCarousel.vue'
@@ -16,11 +17,13 @@ import AuthModal from './components/auth/AuthModal.vue'
 import AccessGateCard from './components/auth/AccessGateCard.vue'
 import MultiplayerModal from './components/multiplayer/MultiplayerModal.vue'
 import RankingModal from './components/ranking/RankingModal.vue'
+import SpectatorModal from './components/streaming/SpectatorModal.vue'
 import EmulatorPlayer from './components/emulator/EmulatorPlayer.vue'
 
 const library = useLibraryStore()
 const auth = useAuthStore()
 const lobby = useLobbyStore()
+const streamStore = useStreamStore()
 
 const showImport = ref(false)
 const showLobby = ref(false)
@@ -30,7 +33,6 @@ const showMultiplayer = ref(false)
 const showRanking = ref(false)
 const crtMode = ref(false)
 
-// Si alguien abre un enlace ?join=AT-XXXX, abrir automáticamente el modal de Salas 2P al entrar
 watch(
   () => [auth.canAccessCloudCatalog, lobby.pendingJoinCode],
   ([canAccess, code]) => {
@@ -80,7 +82,7 @@ onMounted(() => {
         @open-ranking="showRanking = true"
       />
 
-      <main class="mx-auto max-w-7xl px-4 pb-20 pt-5 space-y-9">
+      <main class="mx-auto max-w-7xl px-4 pb-20 pt-5 space-y-8">
         <!-- Indicador de sincronización de bóvedas -->
         <div
           v-if="auth.canAccessCloudCatalog && library.loading"
@@ -90,7 +92,27 @@ onMounted(() => {
           Sincronizando tus bóvedas de juegos...
         </div>
 
-        <!-- Banner en vivo cuando hay Salas 2P abiertas -->
+        <!-- Banner de Transmisiones EN VIVO (Ver partida de otro jugador) -->
+        <div
+          v-if="auth.canAccessCloudCatalog && streamStore.otherLiveStreams.length"
+          @click="streamStore.openSpectator(streamStore.otherLiveStreams[0].hostUid)"
+          class="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/50 bg-gradient-to-r from-rose-600/20 via-zinc-900 to-amber-500/10 px-4 py-3 cursor-pointer hover:border-rose-400 transition"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-0.5 text-[10px] font-black uppercase text-white shrink-0">
+              <Radio class="h-3 w-3 animate-pulse" /> EN VIVO
+            </span>
+            <p class="text-xs sm:text-sm font-bold text-white truncate">
+              {{ streamStore.otherLiveStreams[0].hostName }} está jugando
+              <span class="text-amber-300">{{ streamStore.otherLiveStreams[0].gameTitle }}</span>
+            </p>
+          </div>
+          <span class="shrink-0 inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1 text-xs font-black text-white">
+            <Eye class="h-3.5 w-3.5" /> Ver ahora
+          </span>
+        </div>
+
+        <!-- Banner en vivo de Salas 2P abiertas -->
         <div
           v-if="auth.canAccessCloudCatalog && lobby.rooms.length"
           @click="showMultiplayer = true"
@@ -123,7 +145,6 @@ onMounted(() => {
           @open-admin="showAdmin = true"
         />
 
-        <!-- Top del Salón (Juegos más jugados) -->
         <GameCarousel
           v-if="auth.canAccessCloudCatalog && library.topSaloonGames.length"
           title="Top del Salón"
@@ -183,6 +204,12 @@ onMounted(() => {
       <AuthModal v-if="showAuth" @close="showAuth = false" />
       <MultiplayerModal v-if="showMultiplayer && auth.canAccessCloudCatalog" @close="showMultiplayer = false" />
       <RankingModal v-if="showRanking && auth.canAccessCloudCatalog" @close="showRanking = false" />
+
+      <SpectatorModal
+        v-if="streamStore.watchingStream"
+        :stream="streamStore.watchingStream"
+        @close="streamStore.closeSpectator"
+      />
 
       <GameDetailModal
         v-if="library.detailGame"

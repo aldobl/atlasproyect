@@ -3,6 +3,7 @@ import { Search, Upload, Users, Tv, ShieldCheck, WifiOff, Cpu, LogIn, Layers, Tr
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
 import { useLobbyStore } from '../../stores/lobbyStore'
+import { useStreamStore } from '../../stores/streamStore'
 import { SYSTEMS } from '../../services/coreMapper'
 
 defineProps({
@@ -14,6 +15,7 @@ const emit = defineEmits(['open-import', 'toggle-lobby', 'toggle-crt', 'open-adm
 const library = useLibraryStore()
 const auth = useAuthStore()
 const lobby = useLobbyStore()
+const streamStore = useStreamStore()
 </script>
 
 <template>
@@ -84,12 +86,15 @@ const lobby = useLobbyStore()
           title="Salas Multijugador 2P"
         >
           <Radio class="h-4 w-4 text-fuchsia-400" />
-          <span class="hidden md:inline">2P</span>
+          <span class="hidden md:inline">2P / Vivo</span>
           <span
-            v-if="lobby.rooms.length"
-            class="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[10px] font-black text-zinc-950"
+            v-if="lobby.rooms.length + streamStore.liveStreams.length"
+            :class="[
+              'absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-black',
+              streamStore.liveStreams.length ? 'bg-rose-500 text-white' : 'bg-emerald-400 text-zinc-950',
+            ]"
           >
-            {{ lobby.rooms.length }}
+            {{ lobby.rooms.length + streamStore.liveStreams.length }}
           </span>
         </button>
 

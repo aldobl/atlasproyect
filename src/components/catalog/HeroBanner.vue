@@ -94,7 +94,7 @@ const auth = useAuthStore()
 
     <div v-else class="relative z-10 max-w-2xl space-y-4">
       <span class="inline-block rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-xs font-bold text-amber-300 uppercase tracking-widest">
-        AtlasProyect v0.8
+        AtlasProyect v0.9
       </span>
       <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white">
         {{ library.isOnline ? 'Tu Salón Arcade Multi-Nube' : 'Sin conexión a internet' }}

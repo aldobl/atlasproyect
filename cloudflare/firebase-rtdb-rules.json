@@ -10,6 +10,27 @@
         ".write": "auth != null && auth.token.email === 'TU_CORREO_ADMIN@gmail.com'"
       }
     },
+    "chat": {
+      "general": {
+        ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
+        ".write": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')"
+      }
+    },
+    "streams": {
+      ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
+      "$hostUid": {
+        ".write": "auth != null && (auth.uid === $hostUid || auth.token.email === 'TU_CORREO_ADMIN@gmail.com')",
+        "viewers": {
+          "$viewerUid": {
+            ".write": "auth != null && (auth.uid === $viewerUid || auth.uid === $hostUid)"
+          }
+        },
+        "messages": {
+          ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",
+          ".write": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')"
+        }
+      }
+    },
     "stats": {
       "games": {
         ".read": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')",

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import {
   X,
   Maximize2,
@@ -20,13 +20,21 @@ import {
   Users,
   Copy,
   Check,
+  MessageSquare,
+  Radio,
+  Eye,
 } from 'lucide-vue-next'
 import { getCoreForGame, SYSTEMS, WEBGL_SHADERS, AVAILABLE_CORES } from '../../services/coreMapper'
 import { getOfflineRomRecord, formatBytes } from '../../services/offlineRomService'
+import { createHostBroadcaster } from '../../services/streamService'
+import { subscribeStreamChat } from '../../services/firebaseService'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useLobbyStore } from '../../stores/lobbyStore'
 import { useStatsStore } from '../../stores/statsStore'
+import { useAuthStore } from '../../stores/authStore'
+import { useStreamStore } from '../../stores/streamStore'
 import ConsoleShell from './ConsoleShell.vue'
+import ChatPanel from '../chat/ChatPanel.vue'
 
 const props = defineProps({
   game: { type: Object, required: true },
@@ -36,11 +44,15 @@ const emit = defineEmits(['close'])
 const library = useLibraryStore()
 const lobby = useLobbyStore()
 const stats = useStatsStore()
+const auth = useAuthStore()
+const streamStore = useStreamStore()
 
 const containerRef = ref(null)
 const iframeRef = ref(null)
 const showSettings = ref(false)
+const showChat = ref(false)
 const hudCollapsed = ref(false)
+const show2pGuide = ref(true)
 const reloadCounter = ref(0)
 const hasQuickSave = ref(false)
 const isMuted = ref(false)
@@ -48,7 +60,18 @@ const copiedRoom = ref(false)
 const toastMsg = ref('')
 let toastTimer = null
 
-// Tracking de tiempo jugado para Ranking del Salón
+// Streaming En Vivo (Broadcast desde este emulador)
+const isLive = ref(false)
+const togglingLive = ref(false)
+const liveViewerCount = ref(0)
+const streamChatMessages = ref([])
+let broadcaster = null
+let unsubStreamChat = null
+
+// Contador de mensajes no leídos en el chat dentro del juego
+const unreadChatCount = ref(0)
+
+// Tracking de tiempo jugado para Ranking
 let playStartMs = null
 let statsInterval = null
 let countedPlay = false
@@ -63,10 +86,10 @@ const loadDetail = ref('')
 let skipTimer = null
 
 const TIPS = [
-  'Toca la flecha arriba para ocultar la barra y jugar a pantalla completa.',
-  'Usa Guardar arriba para respaldar tu partida en Firebase y seguir en otro equipo.',
-  'En Ajustes puedes elegir el tamaño de los botones y la opacidad en horizontal.',
-  'Desde Salas 2P puedes invitar a un amigo con código o enlace directo.',
+  'Toca la flecha arriba para ocultar la barra y ganar aún más pantalla.',
+  'Toca el botón En Vivo para transmitir tu partida y que otros te vean con chat.',
+  'En Salas 2P, ambos usan el ícono Netplay en la barra del emulador para enlazar mandos.',
+  'Usa el botón Chat dentro del juego para coordinar sin salir de la partida.',
 ]
 const randomTip = ref(TIPS[Math.floor(Math.random() * TIPS.length)])
 
@@ -79,6 +102,46 @@ const activeRoom = computed(() =>
   lobby.activeRoom && lobby.activeRoom.gameId === props.game.id ? lobby.activeRoom : null
 )
 const isMultiplayerSession = computed(() => Boolean(activeRoom.value))
+
+// Canal de chat activo dentro del juego: Sala 2P -> Stream En Vivo -> Chat General
+const activeChatContext = computed(() => {
+  if (activeRoom.value) {
+    return {
+      title: `Chat Sala ${activeRoom.value.code}`,
+      messages: lobby.activeRoomMessages,
+      send: (txt) => lobby.sendChatMessage(txt),
+    }
+  }
+  if (isLive.value) {
+    return {
+      title: `Chat En Vivo (${liveViewerCount.value})`,
+      messages: streamChatMessages.value,
+      send: (txt) => streamStore.sendStreamMessage(auth.uid, txt),
+    }
+  }
+  return {
+    title: 'Chat del Salón',
+    messages: lobby.generalMessages,
+    send: (txt) => lobby.sendGeneralMessage(txt),
+  }
+})
+
+watch(
+  () => activeChatContext.value.messages.length,
+  (newLen, oldLen) => {
+    if (oldLen !== undefined && newLen > oldLen && !showChat.value) {
+      unreadChatCount.value += newLen - oldLen
+    }
+  }
+)
+
+function toggleChatPanel() {
+  showChat.value = !showChat.value
+  if (showChat.value) {
+    showSettings.value = false
+    unreadChatCount.value = 0
+  }
+}
 
 const activeCore = ref(activeRoom.value?.core || getCoreForGame(props.game))
 const activeShader = ref(props.game.defaultShader || library.emuPrefs.shader || 'disabled')
@@ -96,16 +159,17 @@ const effectiveControlMode = computed(() => {
 
 const useAtlasShell = computed(() => effectiveControlMode.value === 'atlas')
 
-// En 2P se habilita solo el botón Netplay interno si existe servidor configurado; el resto sigue bloqueado para jugadores
+const effectiveNetplayUrl = computed(
+  () => (activeRoom.value?.netplayUrl || lobby.effectiveNetplayUrl || '').trim().replace(/\/+$/, '')
+)
+
+// IMPORTANTE v0.9: En sesiones 2P con servidor Netplay configurado NO bloqueamos el menú de EmulatorJS
+// para garantizar que el botón de Netplay siempre aparezca operativo.
 const hideNativeEjsMenu = computed(() => {
   if (library.isAdmin && prefs.value.showNativeMenu) return false
   if (isMultiplayerSession.value && effectiveNetplayUrl.value) return false
   return true
 })
-
-const effectiveNetplayUrl = computed(
-  () => activeRoom.value?.netplayUrl || lobby.effectiveNetplayUrl || ''
-)
 
 function toAbsoluteUrl(u) {
   if (!u || u.startsWith('blob:') || /^https?:\/\//i.test(u)) return u
@@ -155,7 +219,6 @@ const iframeHtml = computed(() => {
   const safeNetplay = JSON.stringify(effectiveNetplayUrl.value)
   const safeGameId = JSON.stringify(numericGameId.value)
   const hideMenu = hideNativeEjsMenu.value
-  const allowOnlyNetplayBtn = isMultiplayerSession.value && Boolean(effectiveNetplayUrl.value) && !(library.isAdmin && prefs.value.showNativeMenu)
   const hideNativePad = effectiveControlMode.value !== 'native'
 
   const menuHideCss = hideMenu
@@ -200,7 +263,10 @@ const iframeHtml = computed(() => {
       window.EJS_gameName = ${safeName};
       window.EJS_gameID = ${safeGameId};
       if (${safeBios}) window.EJS_biosUrl = ${safeBios};
-      if (${safeNetplay}) window.EJS_netplayUrl = ${safeNetplay};
+      if (${safeNetplay}) {
+        window.EJS_netplayServer = ${safeNetplay};
+        window.EJS_netplayUrl = ${safeNetplay};
+      }
       window.EJS_pathtodata = ${safeDataPath};
       window.EJS_language = 'es-ES';
       window.EJS_color = '#06b6d4';
@@ -214,7 +280,7 @@ const iframeHtml = computed(() => {
       };
 
       ${
-        hideMenu || allowOnlyNetplayBtn
+        hideMenu
           ? `window.EJS_Buttons = {
         playPause: false,
         restart: false,
@@ -233,8 +299,7 @@ const iframeHtml = computed(() => {
         quickLoad: false,
         screenshot: false,
         cacheManager: false,
-        exitEmulation: false,
-        netplay: ${allowOnlyNetplayBtn ? 'true' : 'false'}
+        exitEmulation: false
       };`
           : ''
       }
@@ -344,6 +409,70 @@ async function copyRoomInvite() {
   setTimeout(() => (copiedRoom.value = false), 2000)
 }
 
+// ---------- TRANSMISIÓN EN VIVO (STREAMING P2P) ----------
+async function toggleLiveBroadcast() {
+  if (!auth.canAccessCloudCatalog) {
+    showToast('Necesitas una cuenta aprobada para transmitir en vivo')
+    return
+  }
+  if (togglingLive.value) return
+  togglingLive.value = true
+
+  try {
+    if (isLive.value) {
+      await stopBroadcast()
+      showToast('Transmisión finalizada')
+    } else {
+      broadcaster = createHostBroadcaster({
+        hostUser: {
+          uid: auth.uid,
+          displayName: auth.displayName,
+          photoURL: auth.photoURL,
+        },
+        game: props.game,
+        getCanvas: () => {
+          try {
+            return iframeRef.value?.contentDocument?.querySelector('canvas') || null
+          } catch {
+            return null
+          }
+        },
+        onViewerCountChange: (count) => {
+          liveViewerCount.value = count
+          streamStore.myViewerCount = count
+        },
+      })
+      await broadcaster.start()
+      isLive.value = true
+      streamStore.isBroadcasting = true
+      unsubStreamChat = subscribeStreamChat(auth.uid, (list) => {
+        streamChatMessages.value = list
+      })
+      showToast('¡Estás En Vivo! Otros jugadores ya pueden ver tu partida')
+    }
+  } catch (err) {
+    showToast(err.message || 'No se pudo iniciar la transmisión')
+  } finally {
+    togglingLive.value = false
+  }
+}
+
+async function stopBroadcast() {
+  if (unsubStreamChat) {
+    unsubStreamChat()
+    unsubStreamChat = null
+  }
+  if (broadcaster) {
+    await broadcaster.stop().catch(() => {})
+    broadcaster = null
+  }
+  isLive.value = false
+  liveViewerCount.value = 0
+  streamChatMessages.value = []
+  streamStore.isBroadcasting = false
+  streamStore.myViewerCount = 0
+}
+
 function startPlayTimerIfNeeded() {
   if (!countedPlay) {
     countedPlay = true
@@ -428,6 +557,10 @@ onMounted(async () => {
     showSkipBootBtn.value = true
   }, 5500)
 
+  if (isMultiplayerSession.value && effectiveNetplayUrl.value) {
+    lobby.wakeNetplayServer(false)
+  }
+
   const offlineRec = await getOfflineRomRecord(props.game.id).catch(() => null)
   if (offlineRec?.romBlob) {
     loadStage.value = 'Leyendo desde Bóveda Offline...'
@@ -470,6 +603,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   flushPlaytime()
+  stopBroadcast()
   clearInterval(statsInterval)
   window.removeEventListener('message', handleIframeMessage)
   clearTimeout(toastTimer)
@@ -477,8 +611,9 @@ onUnmounted(() => {
   for (const u of createdBlobUrls) URL.revokeObjectURL(u)
 })
 
-function handleExit() {
+async function handleExit() {
   flushPlaytime()
+  await stopBroadcast()
   if (isMultiplayerSession.value) {
     lobby.leaveActiveRoom()
   }
@@ -551,21 +686,22 @@ const crtLabel = computed(() => {
 
 <template>
   <div ref="containerRef" class="fixed inset-0 z-50 flex flex-col bg-black">
-    <!-- BARRA ULTRA DELGADA (36px) Y OCULTABLE PARA MÁXIMA VISIBILIDAD DE PANTALLA -->
+    <!-- BARRA ULTRA DELGADA (36px) Y OCULTABLE -->
     <header
       v-if="!hudCollapsed"
-      class="relative z-30 flex h-9 items-center justify-between gap-1.5 border-b border-zinc-800/80 bg-zinc-950/95 px-2 sm:px-3"
+      class="relative z-30 flex h-9 items-center justify-between gap-1 border-b border-zinc-800/80 bg-zinc-950/95 px-2 sm:px-3"
     >
       <div class="flex items-center gap-1.5 min-w-0">
         <span class="h-2 w-2 rounded-full bg-cyan-400 shrink-0"></span>
         <h2 class="text-xs font-bold text-white truncate">{{ game.title }}</h2>
         <span
           v-if="usingOfflineCache"
-          class="hidden sm:inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-bold text-emerald-300"
+          class="hidden md:inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-bold text-emerald-300"
         >
           <WifiOff class="h-2.5 w-2.5" /> OFFLINE
         </span>
-        <!-- Chip de Sala 2P Activa -->
+
+        <!-- Chip Sala 2P -->
         <button
           v-if="activeRoom"
           @click="copyRoomInvite"
@@ -580,25 +716,67 @@ const crtLabel = computed(() => {
       </div>
 
       <div class="flex items-center gap-1 shrink-0">
+        <!-- Botón Transmitir En Vivo -->
+        <button
+          v-if="auth.canAccessCloudCatalog"
+          @click="toggleLiveBroadcast"
+          :disabled="togglingLive || isBooting"
+          :class="[
+            'flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-40',
+            isLive
+              ? 'border-rose-400 bg-rose-600 text-white shadow shadow-rose-600/40'
+              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-rose-500/50 hover:text-rose-300',
+          ]"
+          :title="isLive ? 'Detener transmisión en vivo' : 'Transmitir esta partida en vivo'"
+        >
+          <Radio :class="['w-3.5 h-3.5', isLive ? 'animate-pulse' : '']" />
+          <span class="hidden sm:inline">{{ isLive ? 'LIVE' : 'Transmitir' }}</span>
+          <span v-if="isLive" class="inline-flex items-center gap-0.5 text-[10px]">
+            <Eye class="h-3 w-3" />{{ liveViewerCount }}
+          </span>
+        </button>
+
+        <!-- Botón Chat En Partida (con contador de no leídos) -->
+        <button
+          v-if="auth.canAccessCloudCatalog"
+          @click="toggleChatPanel"
+          :class="[
+            'relative flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold cursor-pointer transition',
+            showChat
+              ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-cyan-300',
+          ]"
+          title="Abrir chat sin salir del juego"
+        >
+          <MessageSquare class="w-3.5 h-3.5" />
+          <span class="hidden md:inline">Chat</span>
+          <span
+            v-if="unreadChatCount"
+            class="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-fuchsia-500 px-1 text-[9px] font-black text-white"
+          >
+            {{ unreadChatCount > 9 ? '9+' : unreadChatCount }}
+          </span>
+        </button>
+
         <button
           @click="triggerQuickSave"
-          class="flex items-center gap-1 rounded-md bg-emerald-500/15 border border-emerald-500/35 px-2 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+          class="flex items-center gap-1 rounded-md bg-emerald-500/15 border border-emerald-500/35 px-1.5 sm:px-2 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
           title="Guardar partida"
         >
           <Save class="w-3.5 h-3.5" />
-          <span class="hidden sm:inline">Guardar</span>
+          <span class="hidden lg:inline">Guardar</span>
         </button>
 
         <button
           @click="triggerQuickLoad"
           :class="[
-            'flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold cursor-pointer',
+            'flex items-center gap-1 rounded-md border px-1.5 sm:px-2 py-1 text-[11px] font-bold cursor-pointer',
             hasQuickSave ? 'bg-amber-500/15 border-amber-500/35 text-amber-300' : 'bg-zinc-900 border-zinc-800 text-zinc-500',
           ]"
           title="Cargar partida"
         >
           <FolderOpen class="w-3.5 h-3.5" />
-          <span class="hidden sm:inline">Cargar</span>
+          <span class="hidden lg:inline">Cargar</span>
         </button>
 
         <button
@@ -612,13 +790,13 @@ const crtLabel = computed(() => {
 
         <button
           @click="cycleCrtOverlay"
-          class="hidden md:flex items-center gap-1 rounded-md bg-zinc-900 border border-zinc-800 px-2 py-1 text-[11px] font-bold text-zinc-300 hover:text-cyan-300 cursor-pointer"
+          class="hidden xl:flex items-center gap-1 rounded-md bg-zinc-900 border border-zinc-800 px-2 py-1 text-[11px] font-bold text-zinc-300 hover:text-cyan-300 cursor-pointer"
         >
           <Tv class="w-3.5 h-3.5" /> {{ crtLabel }}
         </button>
 
         <button
-          @click="showSettings = !showSettings"
+          @click="showSettings = !showSettings; if (showSettings) showChat = false"
           :class="[
             'rounded-md border p-1 cursor-pointer',
             showSettings ? 'border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200' : 'border-zinc-800 bg-zinc-900 text-zinc-200',
@@ -636,9 +814,8 @@ const crtLabel = computed(() => {
           <Maximize2 class="w-3.5 h-3.5" />
         </button>
 
-        <!-- Botón ocultar barra (Modo 100% pantalla) -->
         <button
-          @click="hudCollapsed = true; showSettings = false"
+          @click="hudCollapsed = true; showSettings = false; showChat = false"
           class="rounded-md bg-zinc-900 border border-zinc-800 p-1 text-zinc-300 hover:text-cyan-300 cursor-pointer"
           title="Ocultar barra para más pantalla"
         >
@@ -647,7 +824,7 @@ const crtLabel = computed(() => {
 
         <button
           @click="handleExit"
-          class="rounded-md bg-red-600/90 px-2 py-1 text-[11px] font-bold text-white hover:bg-red-500 cursor-pointer flex items-center gap-0.5"
+          class="rounded-md bg-red-600/90 px-2 py-1 text-[11px] font-bold text-white hover:bg-red-500 cursor-pointer flex items-center"
           title="Salir del juego"
         >
           <X class="w-3.5 h-3.5" />
@@ -655,15 +832,43 @@ const crtLabel = computed(() => {
       </div>
     </header>
 
-    <!-- Pastilla mínima flotante cuando la barra está oculta -->
-    <button
+    <!-- Pastilla flotante cuando la barra está oculta -->
+    <div
       v-else
-      @click="hudCollapsed = false"
-      class="fixed top-1.5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/65 px-3 py-0.5 text-[10px] font-bold text-zinc-300 backdrop-blur-md hover:bg-zinc-900/90 hover:text-cyan-300 transition cursor-pointer"
-      title="Mostrar barra de menú"
+      class="fixed top-1.5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5"
     >
-      <ChevronDown class="h-3 w-3" /> Menú
-    </button>
+      <button
+        @click="hudCollapsed = false"
+        class="flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/65 px-3 py-0.5 text-[10px] font-bold text-zinc-300 backdrop-blur-md hover:bg-zinc-900/90 hover:text-cyan-300 transition cursor-pointer"
+      >
+        <ChevronDown class="h-3 w-3" /> Menú
+      </button>
+      <button
+        v-if="auth.canAccessCloudCatalog && unreadChatCount"
+        @click="hudCollapsed = false; toggleChatPanel()"
+        class="flex items-center gap-1 rounded-full bg-fuchsia-600 px-2.5 py-0.5 text-[10px] font-black text-white shadow cursor-pointer"
+      >
+        <MessageSquare class="h-3 w-3" /> {{ unreadChatCount }}
+      </button>
+    </div>
+
+    <!-- Guía 1-línea para conectar Netplay en sesiones 2P (se cierra con X) -->
+    <div
+      v-if="isMultiplayerSession && !isBooting && show2pGuide && !hudCollapsed"
+      class="relative z-20 flex items-center justify-between gap-2 border-b border-fuchsia-500/30 bg-fuchsia-950/70 px-3 py-1 text-[11px] text-fuchsia-100"
+    >
+      <p class="truncate">
+        <strong class="text-cyan-300">2P ({{ activeRoom.code }}):</strong>
+        {{
+          lobby.isHostOfActiveRoom
+            ? 'Toca la pantalla → ícono 🌐 Netplay abajo → Create a Room.'
+            : `Toca la pantalla → ícono 🌐 Netplay abajo → Join sala de ${activeRoom.hostName}.`
+        }}
+      </p>
+      <button @click="show2pGuide = false" class="text-fuchsia-300 hover:text-white cursor-pointer shrink-0">
+        <X class="h-3.5 w-3.5" />
+      </button>
+    </div>
 
     <div
       v-if="toastMsg"
@@ -672,7 +877,7 @@ const crtLabel = computed(() => {
       {{ toastMsg }}
     </div>
 
-    <!-- ÁREA DE JUEGO (100% del alto restante) -->
+    <!-- ÁREA DE JUEGO -->
     <div class="relative flex-1 min-h-0 flex items-center justify-center bg-black overflow-hidden">
       <ConsoleShell
         v-if="useAtlasShell"
@@ -789,6 +994,28 @@ const crtLabel = computed(() => {
         </div>
       </transition>
 
+      <!-- PANEL FLOTANTE DE CHAT DENTRO DEL JUEGO -->
+      <aside
+        v-if="showChat"
+        class="absolute top-2 right-2 bottom-2 z-30 flex w-80 max-w-[92vw] flex-col rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3.5 backdrop-blur-xl shadow-2xl"
+      >
+        <div class="flex items-center justify-between border-b border-zinc-800 pb-2 mb-2.5 shrink-0">
+          <h3 class="text-xs font-bold text-white flex items-center gap-1.5">
+            <MessageSquare class="h-4 w-4 text-cyan-400" /> {{ activeChatContext.title }}
+          </h3>
+          <button @click="showChat = false" class="text-zinc-400 hover:text-white cursor-pointer">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+
+        <ChatPanel
+          :messages="activeChatContext.messages"
+          placeholder="Mensaje rápido..."
+          empty-text="Sin mensajes aún. Usa los botones rápidos de abajo."
+          @send="activeChatContext.send"
+        />
+      </aside>
+
       <!-- PANEL DE AJUSTES DE CONSOLA -->
       <aside
         v-if="showSettings"
@@ -803,7 +1030,6 @@ const crtLabel = computed(() => {
           </button>
         </div>
 
-        <!-- Modo de Controles -->
         <div class="space-y-2">
           <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
             <Gamepad2 class="h-3.5 w-3.5 text-cyan-400" /> Controles y Carcasa
@@ -827,7 +1053,6 @@ const crtLabel = computed(() => {
           </div>
 
           <div v-if="useAtlasShell" class="space-y-2 pt-1">
-            <!-- Tamaño de botones -->
             <div class="rounded-lg bg-zinc-900 p-2.5 space-y-1.5">
               <span class="block text-[11px] font-semibold text-zinc-400">Tamaño de botones y cruceta</span>
               <div class="grid grid-cols-3 gap-1">
@@ -846,7 +1071,6 @@ const crtLabel = computed(() => {
               </div>
             </div>
 
-            <!-- Separación -->
             <div class="flex items-center justify-between rounded-lg bg-zinc-900 px-3 py-2 text-xs text-zinc-300">
               <span>Separación A / B</span>
               <div class="flex gap-1">
@@ -865,7 +1089,6 @@ const crtLabel = computed(() => {
               </div>
             </div>
 
-            <!-- Opacidad en Horizontal -->
             <div class="flex items-center justify-between rounded-lg bg-zinc-900 px-3 py-2 text-xs text-zinc-300">
               <span>Opacidad horizontal</span>
               <div class="flex gap-1">
@@ -941,7 +1164,6 @@ const crtLabel = computed(() => {
           </div>
         </div>
 
-        <!-- Controles avanzados SOLO Admin o ROM local -->
         <div v-if="library.isAdmin || game.isLocal" class="space-y-3 border-t border-amber-500/30 pt-3">
           <p class="text-[10px] font-bold uppercase tracking-wider text-amber-300">Controles de Administrador</p>
 

@@ -1,11 +1,13 @@
-# AtlasProyect v0.8 — Salas 2P Online, Ranking del Salón, Subida directa a R2 y Pantalla Maximizada
+# AtlasProyect v0.9 — Salas 2P Reales, Streaming En Vivo y Chat en Partida
 
-## Novedades v0.8
-- **Subida directa de ROMs y BIOS a Cloudflare R2 desde Admin:** Nueva pestaña `Subir ROM` con detección automática de consola, barra de progreso real, carátula opcional y opción de subir como borrador.
-- **Estadísticas y Ranking del Salón (`statsStore.js` + `RankingModal.vue`):** Registro automático de partidas y tiempo jugado por usuario y por juego, carrusel **Top del Salón** con medallas `#1/#2/#3` y podio de jugadores.
-- **Salas Multijugador 2P (`MultiplayerModal.vue` + `lobbyStore.js`):** Creación de salas en tiempo real vía Firebase, códigos de sala (`AT-XXXX`), enlaces `?join=`, mini chat de coordinación, banner de salas activas en el Hub y configuración global del servidor Netplay WebRTC desde el Panel Admin.
-- **Máxima visibilidad de pantalla y controles ergonómicos (`ConsoleShell.vue` + `EmulatorPlayer.vue`):**
-  - Barra superior ultra compacta (36px) que se puede ocultar con un toque (modo 100% pantalla).
-  - Carcasa rediseñada sin cabeceras ni bordes gruesos que desperdicien espacio.
-  - En horizontal, el juego ocupa el 100% de la altura y los controles flotan translúcidos en los costados naturales.
-  - Tamaño de botones configurable (`Compacto / Cómodo / Grande`), separación `A/B` amplia y opacidad regulable.
+## Novedades v0.9
+- **Multiplayer 2P corregido y con Auto-Wake:**
+  - Configura correctamente `window.EJS_netplayServer` y mantiene desbloqueada la barra de Netplay dentro del emulador en sesiones 2P.
+  - Despierta automáticamente tu servidor Netplay en Render al abrir el modal de Salas o lanzar 2P y envía pulsos cada 8 minutos durante la partida.
+  - Guía integrada de 1 línea para P1 y P2 dentro de la partida y notificación cuando el Host ya lanzó el juego.
+- **Chat cómodo y en tiempo real (`ChatPanel.vue`):**
+  - Burbujas diferenciadas, hora, auto-scroll y botones de respuesta rápida de 1 toque para celular.
+  - Disponible en **Chat General del Salón**, **Chat de Sala 2P**, **Chat de Transmisión En Vivo** y como **panel flotante dentro del emulador** con contador de mensajes sin leer.
+- **Ver Partidas En Vivo (`streamService.js` + `SpectatorModal.vue`):**
+  - Cualquier jugador puede tocar **Transmitir** dentro de su juego para compartir su pantalla a 24 FPS mediante WebRTC P2P (`canvas.captureStream`) señalizado vía Firebase (sin pagar servidores de video).
+  - Incluye respaldo **Modo Ligero** (fotogramas WebP bajo demanda) para redes móviles 4G/5G restrictivas, pantalla completa y chat en directo con los espectadores.

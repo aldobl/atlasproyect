@@ -35,6 +35,7 @@ import { getFactorySources } from '../config/defaultSources'
 import { useAuthStore } from './authStore'
 import { useStatsStore } from './statsStore'
 import { useLobbyStore } from './lobbyStore'
+import { useStreamStore } from './streamStore'
 
 const STORAGE_LOCAL_SOURCES = 'atlas_local_sources_v2'
 const STORAGE_RECENT = 'atlas_recent_v1'
@@ -73,6 +74,7 @@ export const useLibraryStore = defineStore('library', () => {
   const auth = useAuthStore()
   const stats = useStatsStore()
   const lobby = useLobbyStore()
+  const stream = useStreamStore()
 
   const rawGames = ref([])
   // Fuentes en 3 capas: Fábrica (código/env) + Globales (Firebase RTDB) + Locales del Admin
@@ -779,10 +781,12 @@ export const useLibraryStore = defineStore('library', () => {
       if (canAccess && fbUser) {
         stats.startStats()
         lobby.startMultiplayer()
+        stream.startStreamWatcher()
         await activateAuthorizedCloudSession(fbUser)
       } else {
         stats.stopStats()
         lobby.stopMultiplayer()
+        stream.stopStreamWatcher()
         if (unsubSources) {
           unsubSources()
           unsubSources = null

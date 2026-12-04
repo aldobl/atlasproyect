@@ -664,3 +664,218 @@ export async function sendRoomChatMessageInCloud(roomId, user, text) {
     sentAt: Date.now(),
   })
 }
+
+
+// ---------- ACTUALIZAR ESTADO DE SALA 2P (ej: 'playing') ----------
+export async function updateMultiplayerRoomStatusInCloud(roomId, status) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !roomId) return
+  try {
+    await update(dbRef(db, `rooms/${roomId}`), {
+      status,
+      updatedAt: Date.now(),
+    })
+  } catch {}
+}
+
+// ---------- CHAT GENERAL DEL SALÓN ----------
+export function subscribeGeneralChat(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'chat/general'),
+    (snap) => {
+      const val = snap.val()
+      const list = val
+        ? Object.entries(val)
+            .map(([id, m]) => ({ id, ...(m || {}) }))
+            .filter((m) => m.text)
+            .sort((a, b) => (a.sentAt || 0) - (b.sentAt || 0))
+            .slice(-60)
+        : []
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+export async function sendGeneralChatMessageInCloud(user, text) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !user?.uid || !text.trim()) return
+  const msgRef = push(dbRef(db, 'chat/general'))
+  await set(msgRef, {
+    uid: user.uid,
+    sender: user.displayName || 'Jugador',
+    photoURL: user.photoURL || '',
+    text: text.trim().slice(0, 220),
+    sentAt: Date.now(),
+  })
+}
+
+// ---------- STREAMING EN VIVO (ESPECTADOR WEBRTC P2P + MODO LIGERO + CHAT EN VIVO) ----------
+export function subscribeLiveStreams(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'streams'),
+    (snap) => {
+      const val = snap.val()
+      const now = Date.now()
+      const list = val
+        ? Object.values(val)
+            .filter(Boolean)
+            .filter((s) => s.active !== false && (!s.startedAt || now - s.startedAt < 8 * 60 * 60 * 1000))
+        : []
+      list.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+export async function startLiveStreamRecord({ hostUser, game }) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUser?.uid) throw new Error('Inicia sesión para transmitir en vivo.')
+  const streamRef = dbRef(db, `streams/${hostUser.uid}`)
+  const payload = {
+    hostUid: hostUser.uid,
+    hostName: hostUser.displayName || 'Jugador',
+    hostPhoto: hostUser.photoURL || '',
+    gameId: game.id,
+    gameTitle: game.title,
+    gameCover: game.cover || '',
+    system: game.system || 'arcade',
+    active: true,
+    startedAt: Date.now(),
+  }
+  await set(streamRef, payload)
+  onDisconnect(streamRef).remove().catch(() => {})
+  return payload
+}
+
+export async function stopLiveStreamRecord(hostUid) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid) return
+  try {
+    await remove(dbRef(db, `streams/${hostUid}`))
+  } catch {}
+}
+
+export function subscribeStreamViewers(hostUid, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid) {
+    callback({})
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, `streams/${hostUid}/viewers`),
+    (snap) => callback(snap.exists() ? snap.val() : {}),
+    () => callback({})
+  )
+}
+
+export async function registerStreamViewer(hostUid, viewerUser, mode = 'webrtc') {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid || !viewerUser?.uid) return
+  const vRef = dbRef(db, `streams/${hostUid}/viewers/${viewerUser.uid}`)
+  await set(vRef, {
+    uid: viewerUser.uid,
+    displayName: viewerUser.displayName || 'Espectador',
+    mode,
+    joinedAt: Date.now(),
+  })
+  onDisconnect(vRef).remove().catch(() => {})
+}
+
+export async function updateStreamViewerNode(hostUid, viewerUid, patch) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid || !viewerUid) return
+  await update(dbRef(db, `streams/${hostUid}/viewers/${viewerUid}`), patch)
+}
+
+export async function pushStreamIceCandidate(hostUid, viewerUid, bucket, candidate) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid || !viewerUid || !candidate) return
+  const cRef = push(dbRef(db, `streams/${hostUid}/viewers/${viewerUid}/${bucket}`))
+  await set(cRef, candidate.toJSON ? candidate.toJSON() : candidate)
+}
+
+export function subscribeSingleStreamViewer(hostUid, viewerUid, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid || !viewerUid) return () => {}
+  return onValue(
+    dbRef(db, `streams/${hostUid}/viewers/${viewerUid}`),
+    (snap) => callback(snap.exists() ? snap.val() : null),
+    () => callback(null)
+  )
+}
+
+export async function removeStreamViewer(hostUid, viewerUid) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid || !viewerUid) return
+  try {
+    await remove(dbRef(db, `streams/${hostUid}/viewers/${viewerUid}`))
+  } catch {}
+}
+
+export async function publishStreamLiteFrame(hostUid, dataUrl) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid || !dataUrl) return
+  try {
+    await set(dbRef(db, `streams/${hostUid}/liteFrame`), {
+      img: dataUrl,
+      ts: Date.now(),
+    })
+  } catch {}
+}
+
+export function subscribeStreamLiteFrame(hostUid, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid) return () => {}
+  return onValue(
+    dbRef(db, `streams/${hostUid}/liteFrame`),
+    (snap) => callback(snap.exists() ? snap.val() : null),
+    () => callback(null)
+  )
+}
+
+export function subscribeStreamChat(hostUid, callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, `streams/${hostUid}/messages`),
+    (snap) => {
+      const val = snap.val()
+      const list = val
+        ? Object.entries(val)
+            .map(([id, m]) => ({ id, ...(m || {}) }))
+            .filter((m) => m.text)
+            .sort((a, b) => (a.sentAt || 0) - (b.sentAt || 0))
+            .slice(-50)
+        : []
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+export async function sendStreamChatMessageInCloud(hostUid, user, text) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !hostUid || !user?.uid || !text.trim()) return
+  const msgRef = push(dbRef(db, `streams/${hostUid}/messages`))
+  await set(msgRef, {
+    uid: user.uid,
+    sender: user.displayName || 'Espectador',
+    text: text.trim().slice(0, 200),
+    sentAt: Date.now(),
+  })
+}
