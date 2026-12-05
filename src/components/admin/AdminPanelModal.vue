@@ -889,24 +889,33 @@ async function copySourceUrl(url) {
               <span class="flex items-center gap-1.5 text-zinc-300">
                 <Loader2 v-if="lobby.netplayWakeState === 'waking'" class="h-3.5 w-3.5 text-amber-400 animate-spin" />
                 <CheckCircle2 v-else-if="lobby.netplayWakeState === 'ready'" class="h-3.5 w-3.5 text-emerald-400" />
-                <Globe v-else class="h-3.5 w-3.5 text-zinc-400" />
+                <AlertTriangle v-else-if="lobby.netplayWakeState === 'error'" class="h-3.5 w-3.5 text-red-400 shrink-0" />
+                <Globe v-else class="h-3.5 w-3.5 text-zinc-400 shrink-0" />
                 {{
-                  lobby.netplayWakeState === 'waking'
-                    ? 'Despertando Render...'
+                  lobby.netplayWakeDetail ||
+                  (lobby.netplayWakeState === 'waking'
+                    ? 'Verificando Render...'
                     : lobby.netplayWakeState === 'ready'
-                      ? 'Render despierto y listo'
-                      : 'Listo para despertar'
+                      ? 'Servidor Netplay operativo'
+                      : 'Sin verificar aún')
                 }}
               </span>
               <button
                 type="button"
                 @click="lobby.wakeNetplayServer(true)"
-                class="flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-zinc-700 cursor-pointer"
+                class="flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-zinc-700 cursor-pointer shrink-0"
               >
                 <RefreshCw :class="['h-3 w-3', lobby.netplayWakeState === 'waking' ? 'animate-spin' : '']" />
                 Probar / Despertar
               </button>
             </div>
+
+            <p v-if="errorMsg" class="rounded-lg border border-red-500/40 bg-red-500/10 p-2 text-[11px] text-red-300">
+              {{ errorMsg }}
+            </p>
+            <p v-if="statusMsg" class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2 text-[11px] text-emerald-300">
+              {{ statusMsg }}
+            </p>
           </form>
         </div>
 

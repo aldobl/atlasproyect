@@ -26,9 +26,12 @@ import {
   Play,
   Globe,
   CheckCircle2,
+  Trash2,
+  HardDrive,
 } from 'lucide-vue-next'
 import { getCoreForGame, SYSTEMS, WEBGL_SHADERS, AVAILABLE_CORES } from '../../services/coreMapper'
 import { getOfflineRomRecord, formatBytes } from '../../services/offlineRomService'
+import { getCachedRom, putCachedRom } from '../../services/romCacheService'
 import { createHostBroadcaster } from '../../services/streamService'
 import { createRemotePlayHost } from '../../services/remotePlayService'
 import { subscribeStreamChat } from '../../services/firebaseService'
@@ -57,6 +60,7 @@ const showSettings = ref(false)
 const showChat = ref(false)
 const hudCollapsed = ref(false)
 const showNetplayTip = ref(true)
+const netplayModalOpen = ref(false)
 const reloadCounter = ref(0)
 const hasQuickSave = ref(false)
 const isMuted = ref(false)
@@ -65,8 +69,7 @@ const toastMsg = ref('')
 let toastTimer = null
 
 // Estado en tiempo real de Auto-Netplay (Render)
-// 'idle' | 'working' | 'ready' | 'manual'
-const netplayAutoState = ref('idle')
+const netplayAutoState = ref('idle') // 'idle' | 'working' | 'ready' | 'manual'
 const netplayAutoDetail = ref('')
 
 // Estado 2P Directo (cuando Admin elige 'direct')
@@ -88,7 +91,7 @@ let playStartMs = null
 let statsInterval = null
 let countedPlay = false
 
-// PANTALLA DE CARGA ÚNICA (espera hasta que la ROM realmente arranque)
+// PANTALLA DE CARGA ÚNICA
 const readyToMount = ref(false)
 const isBooting = ref(true)
 const needsUserTapToBoot = ref(false)
@@ -99,14 +102,14 @@ const loadDetail = ref('')
 let skipTimer = null
 
 const TIPS = [
+  'Las ROMs que abres quedan en caché del navegador para cargar al instante la próxima vez.',
+  'Puedes cambiar entre Carcasa, Clásica (EJS) o Limpia en Ajustes sin reiniciar tu partida.',
   'Toca la flecha arriba para ocultar la barra y aprovechar toda la pantalla.',
-  'Si recargas el navegador, tu sala 2P sigue abierta para volver a conectarte.',
-  'Usa el botón Chat en la barra superior para hablar sin salir de la partida.',
   'Toca Transmitir para que otros vean tu partida en vivo con chat.',
 ]
 const randomTip = ref(TIPS[Math.floor(Math.random() * TIPS.length)])
 
-const usingOfflineCache = ref(false)
+const romLoadSource = ref('cloud') // 'offline' | 'cache' | 'local' | 'cloud'
 const resolvedRomUrl = ref('')
 const resolvedBiosUrl = ref('')
 const createdBlobUrls = []
@@ -121,9 +124,7 @@ const effectiveNetplayUrl = computed(
 
 const roomEffectiveMode = computed(() => {
   if (!activeRoom.value) return 'solo'
-  const m = activeRoom.value.mode || lobby.effectiveMultiplayerMode
-  if (m === 'netplay' && effectiveNetplayUrl.value) return 'netplay'
-  return 'direct'
+  return lobby.activeRoomMode === 'netplay' && effectiveNetplayUrl.value ? 'netplay' : 'direct'
 })
 
 const isNetplay2PSession = computed(() => roomEffectiveMode.value === 'netplay')
@@ -131,7 +132,6 @@ const isDirectHost2PSession = computed(
   () => roomEffectiveMode.value === 'direct' && Boolean(activeRoom.value) && lobby.isHostOfActiveRoom
 )
 
-// Canal de chat activo dentro del juego: Sala 2P -> Stream En Vivo -> Chat General
 const activeChatContext = computed(() => {
   if (activeRoom.value) {
     return {
@@ -186,6 +186,9 @@ const effectiveControlMode = computed(() => {
 })
 
 const useAtlasShell = computed(() => effectiveControlMode.value === 'atlas')
+
+// Capturamos el modo de gamepad inicial solo al montar el iframe; cambios posteriores se aplican por postMessage SIN recargar
+const initialHideNativePad = ref(effectiveControlMode.value !== 'native')
 
 const allowFullNativeMenu = computed(() => Boolean(library.isAdmin && prefs.value.showNativeMenu))
 const hideNativeEjsMenuCss = computed(() => !allowFullNativeMenu.value && !isNetplay2PSession.value)
@@ -244,17 +247,15 @@ const iframeHtml = computed(() => {
   const hideCss = hideNativeEjsMenuCss.value
   const lockButtons = !allowFullNativeMenu.value
   const allowNetplayButton = isNetplay2PSession.value
-  const hideNativePad = effectiveControlMode.value !== 'native'
+  const hideNativePadInit = initialHideNativePad.value
 
-  // FIX v0.12: En sesiones Netplay 2P NO ocultamos .ejs_settings_parent (EmulatorJS lo usa para mostrar el modal Netplay)
-  // y además aplicamos estilos compactos móviles para que Crear Sala / Unirse nunca se corten ni queden en negro.
+  // FIX v0.13: CERO overrides de z-index o overflow en .ejs_popup_box / .ejs_netplay_parent / .ejs_settings_parent.
+  // EmulatorJS maneja sus propias capas para que la ventana de "Crear una Sala" nunca quede bajo una capa oscura.
   const menuHideCss = hideCss
-  ? `.ejs_menu_bar, .ejs_menu_button, .ejs_context_menu, .ejs_settings_parent, .ejs_cheat_parent { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
-  : `.ejs_cheat_parent { display: none !important; }`
+    ? `.ejs_menu_bar, .ejs_menu_button, .ejs_context_menu, .ejs_settings_parent, .ejs_cheat_parent { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
+    : `.ejs_cheat_parent { display: none !important; }`
 
-  const padHideCss = hideNativePad
-    ? `.ejs_virtualGamepad_parent, .ejs_virtualGamepad_button, .ejs_dpad_main, .ejs_virtualGamepad_left, .ejs_virtualGamepad_right { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
-    : ''
+  const padHideCssText = `.ejs_virtualGamepad_parent, .ejs_virtualGamepad_button, .ejs_dpad_main, .ejs_virtualGamepad_left, .ejs_virtualGamepad_right { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -264,8 +265,8 @@ const iframeHtml = computed(() => {
   <style>
     html, body, #game { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
     ${menuHideCss}
-    ${padHideCss}
   </style>
+  <style id="atlas-pad-style">${hideNativePadInit ? padHideCssText : ''}</style>
 </head>
 <body>
   <div id="game"></div>
@@ -277,6 +278,7 @@ const iframeHtml = computed(() => {
       const playerName = ${safePlayerName};
       const isHost = ${safeIsHost};
       const autoNetplayEnabled = ${safeAutoNetplay};
+      const PAD_HIDE_CSS = ${JSON.stringify(padHideCssText)};
 
       const needsFileWrap =
         origName &&
@@ -369,11 +371,16 @@ const iframeHtml = computed(() => {
         return Array.from(root.querySelectorAll('button, [role="button"], .ejs_popup_submit, .ejs_menu_button')).filter(isVisible);
       }
 
+      function hasOpenPopup() {
+        return Array.from(document.querySelectorAll('.ejs_popup_box, .ejs_netplay_parent')).some(isVisible);
+      }
+
       function openNetplayPopup() {
         const emu = window.EJS_emulator;
         const directBtn = emu?.elements?.buttons?.netplay;
         if (directBtn && typeof directBtn.click === 'function') {
           directBtn.click();
+          window.parent.postMessage({ type: 'ejs-netplay-modal', open: true }, '*');
           return true;
         }
         const selectors = [
@@ -387,6 +394,7 @@ const iframeHtml = computed(() => {
           const el = document.querySelector(sel);
           if (el) {
             el.click();
+            window.parent.postMessage({ type: 'ejs-netplay-modal', open: true }, '*');
             return true;
           }
         }
@@ -395,12 +403,14 @@ const iframeHtml = computed(() => {
           const t = (b.textContent || b.title || b.getAttribute('data-btn') || '').toLowerCase();
           if (t.includes('netplay') || t.includes('red') || t.includes('multiplayer')) {
             b.click();
+            window.parent.postMessage({ type: 'ejs-netplay-modal', open: true }, '*');
             return true;
           }
         }
         const visibleBtns = allBtns.filter((b) => getComputedStyle(b).display !== 'none');
         if (visibleBtns.length === 1) {
           visibleBtns[0].click();
+          window.parent.postMessage({ type: 'ejs-netplay-modal', open: true }, '*');
           return true;
         }
         const bar = document.querySelector('.ejs_menu_bar');
@@ -413,11 +423,20 @@ const iframeHtml = computed(() => {
         return false;
       }
 
+      // Vigila cuando el usuario cierra el popup de Netplay para restaurar CRT y asegurar que el juego no quede pausado
+      let lastPopupState = false;
+      setInterval(() => {
+        const openNow = hasOpenPopup();
+        if (openNow !== lastPopupState) {
+          lastPopupState = openNow;
+          window.parent.postMessage({ type: 'ejs-netplay-modal', open: openNow }, '*');
+        }
+      }, 400);
+
       /**
-       * Automatización inteligente de Netplay (v0.12):
-       * - P1 (Host): abre Netplay, llena nombre + código AT-XXXX y pulsa Crear Sala.
-       * - P2 (Guest): abre Netplay, llena nombre, busca la sala AT-XXXX con reintentos y pulsa Unirse.
-       * - Si algo requiere toque manual (ej: servidor Render despertando), deja el modal visible y avisa.
+       * Auto-Netplay seguro (v0.13):
+       * - NUNCA hace doble clic sobre "Crear una Sala" (evita apilar capas oscuras).
+       * - Solo rellena y confirma si detecta inputs nuevos reales en el formulario.
        */
       async function runAutoNetplay() {
         if (!autoNetplayEnabled || !roomCode || autoNetplayStarted) return;
@@ -426,12 +445,11 @@ const iframeHtml = computed(() => {
         window.parent.postMessage({
           type: 'ejs-netplay-status',
           state: 'working',
-          detail: isHost ? 'Creando sala ' + roomCode + ' automáticamente...' : 'Buscando sala ' + roomCode + ' en Render...'
+          detail: isHost ? 'Abriendo Netplay para crear ' + roomCode + '...' : 'Buscando sala ' + roomCode + ' en Render...'
         }, '*');
 
-        await sleep(1100);
+        await sleep(1000);
 
-        // Intento 1: API interna directa si existe en esta versión de EmulatorJS
         const emu = window.EJS_emulator;
         try {
           if (emu?.netplay && typeof emu.netplay.setName === 'function') {
@@ -439,7 +457,6 @@ const iframeHtml = computed(() => {
           }
         } catch {}
 
-        // Abrir el modal de Netplay para operar con los controles reales de EmulatorJS
         const opened = openNetplayPopup();
         if (!opened) {
           window.parent.postMessage({
@@ -452,9 +469,9 @@ const iframeHtml = computed(() => {
 
         await sleep(650);
 
-        // Rellenar nombre del jugador si aparece el campo Name / Nombre
-        const allInputs = Array.from(document.querySelectorAll('input[type="text"], input:not([type])')).filter(isVisible);
-        for (const inp of allInputs) {
+        // Rellenar nombre del jugador si aparece un campo de nombre en la vista principal
+        const initialInputs = Array.from(document.querySelectorAll('input[type="text"], input:not([type])')).filter(isVisible);
+        for (const inp of initialInputs) {
           const hint = ((inp.placeholder || '') + ' ' + (inp.name || '') + ' ' + (inp.id || '')).toLowerCase();
           if (hint.includes('name') || hint.includes('nombre') || hint.includes('user')) {
             if (!inp.value || inp.value.toLowerCase().includes('player')) {
@@ -464,17 +481,23 @@ const iframeHtml = computed(() => {
         }
 
         if (isHost) {
-          // Buscar botón "Create a Room" / "Crear sala" / "Create"
           const createTabBtn = findVisibleButtons().find((b) => {
             const t = (b.textContent || '').trim().toLowerCase();
             return t.includes('create') || t.includes('crear');
           });
-          if (createTabBtn) {
-            createTabBtn.click();
-            await sleep(500);
+          if (!createTabBtn) {
+            window.parent.postMessage({
+              type: 'ejs-netplay-status',
+              state: 'manual',
+              detail: 'Crea la sala manualmente con código ' + roomCode
+            }, '*');
+            return;
           }
 
-          // Llenar nombre de sala con el código exacto AT-XXXX y máximo 2 jugadores
+          // Guardamos referencia al botón inicial para JAMÁS volver a hacerle clic
+          createTabBtn.click();
+          await sleep(650);
+
           const formInputs = Array.from(document.querySelectorAll('input')).filter(isVisible);
           let roomFilled = false;
           for (const inp of formInputs) {
@@ -487,22 +510,26 @@ const iframeHtml = computed(() => {
             if (type === 'password' || hint.includes('pass') || hint.includes('contra')) {
               continue;
             }
+            if (hint.includes('name') || hint.includes('nombre')) {
+              if (!inp.value) setInputValue(inp, playerName);
+              continue;
+            }
             if (hint.includes('room') || hint.includes('sala') || !roomFilled) {
               setInputValue(inp, roomCode);
               roomFilled = true;
             }
           }
 
-          await sleep(300);
-
-          // Pulsar el botón final de confirmación (Create / Crear / Submit)
-          const submitBtn = findVisibleButtons().reverse().find((b) => {
+          // Solo confirma automáticamente si existe un botón DISTINTO al botón inicial
+          const confirmBtn = findVisibleButtons().reverse().find((b) => {
+            if (b === createTabBtn) return false;
             const t = (b.textContent || '').trim().toLowerCase();
-            return (t.includes('create') || t.includes('crear') || t.includes('open') || t.includes('abrir')) && !t.includes('close') && !t.includes('cerrar');
+            return (t.includes('create') || t.includes('crear') || t.includes('open') || t.includes('abrir') || t === 'ok') && !t.includes('close') && !t.includes('cerrar') && !t.includes('cancel');
           });
 
-          if (submitBtn && roomFilled) {
-            submitBtn.click();
+          if (confirmBtn && roomFilled) {
+            await sleep(250);
+            confirmBtn.click();
             await sleep(700);
             window.parent.postMessage({
               type: 'ejs-netplay-status',
@@ -515,12 +542,12 @@ const iframeHtml = computed(() => {
           window.parent.postMessage({
             type: 'ejs-netplay-status',
             state: 'manual',
-            detail: 'Confirma "Crear sala" con código ' + roomCode
+            detail: 'Completa el formulario con código ' + roomCode + ' y toca Crear'
           }, '*');
           return;
         }
 
-        // INVITADO (P2): buscar la sala AT-XXXX hasta 10 intentos (~12 segundos)
+        // INVITADO (P2): buscar la sala AT-XXXX con reintentos
         for (let attempt = 0; attempt < 10; attempt++) {
           const candidates = Array.from(document.querySelectorAll('tr, li, div')).filter((el) => {
             if (!isVisible(el)) return false;
@@ -545,7 +572,6 @@ const iframeHtml = computed(() => {
             }
           }
 
-          // Si existe botón "Refresh" / "Actualizar", pulsarlo
           const refreshBtn = findVisibleButtons().find((b) => {
             const t = (b.textContent || '').trim().toLowerCase();
             return t.includes('refresh') || t.includes('actualizar') || t.includes('reload');
@@ -557,7 +583,7 @@ const iframeHtml = computed(() => {
         window.parent.postMessage({
           type: 'ejs-netplay-status',
           state: 'manual',
-          detail: 'Cuando P1 abra ' + roomCode + ', pulsa Refresh y Join'
+          detail: 'Cuando P1 cree ' + roomCode + ', selecciona la sala y pulsa Unirse'
         }, '*');
       }
 
@@ -604,6 +630,35 @@ const iframeHtml = computed(() => {
         const emu = window.EJS_emulator;
         if (!ev.data) return;
 
+        // Cambio instantáneo de controles (Carcasa <-> Clásica EJS <-> Limpia) SIN recargar el juego
+        if (ev.data.type === 'ejs-set-native-pad') {
+          const styleEl = document.getElementById('atlas-pad-style');
+          if (styleEl) {
+            styleEl.textContent = ev.data.visible ? '' : PAD_HIDE_CSS;
+          }
+          try {
+            if (emu && typeof emu.toggleVirtualGamepad === 'function') {
+              emu.toggleVirtualGamepad(Boolean(ev.data.visible));
+            }
+          } catch {}
+          return;
+        }
+
+        if (ev.data.type === 'ejs-resume-game') {
+          try {
+            // Cierra cualquier popup atascado y reanuda el emulador
+            document.querySelectorAll('.ejs_popup_box').forEach((el) => {
+              const closeBtn = Array.from(el.querySelectorAll('button')).find((b) => {
+                const t = (b.textContent || '').trim().toLowerCase();
+                return t.includes('cerrar') || t.includes('close') || t.includes('cancel');
+              });
+              if (closeBtn) closeBtn.click();
+            });
+            if (emu && typeof emu.play === 'function') emu.play();
+          } catch {}
+          return;
+        }
+
         if (ev.data.type === 'ejs-force-start') {
           const btn = document.querySelector('.ejs_start_button');
           if (btn) btn.click();
@@ -615,15 +670,9 @@ const iframeHtml = computed(() => {
           if (!opened) {
             window.parent.postMessage({
               type: 'ejs-toast',
-              text: 'Verifica que el núcleo soporte Netplay (ej: fbneo/snes9x) o espera a que Render responda'
+              text: 'Verifica que el núcleo soporte Netplay (ej: fbneo/snes9x) o revisa Render en Admin'
             }, '*');
           }
-          return;
-        }
-
-        if (ev.data.type === 'ejs-retry-autonetplay') {
-          autoNetplayStarted = false;
-          runAutoNetplay();
           return;
         }
 
@@ -701,6 +750,12 @@ function triggerOpenNetplay() {
   iframeRef.value?.contentWindow?.postMessage({ type: 'ejs-open-netplay' }, '*')
 }
 
+function triggerResumeGame() {
+  netplayModalOpen.value = false
+  iframeRef.value?.contentWindow?.postMessage({ type: 'ejs-resume-game' }, '*')
+  showToast('Pantalla reanudada')
+}
+
 function forceStartFromOverlay() {
   iframeRef.value?.contentWindow?.postMessage({ type: 'ejs-force-start' }, '*')
   needsUserTapToBoot.value = false
@@ -737,7 +792,14 @@ async function copyRoomCode() {
   setTimeout(() => (copiedRoom.value = false), 2000)
 }
 
-// ---------- MOTOR HOST 2P DIRECTO (solo cuando Admin activó modo 'direct') ----------
+async function handleCloseRoomFromGame() {
+  if (!activeRoom.value || !lobby.canCloseRoom(activeRoom.value)) return
+  await stopHost2PBridge()
+  await lobby.closeRoom(activeRoom.value)
+  showToast('Sala 2P cerrada definitivamente')
+}
+
+// ---------- MOTOR HOST 2P DIRECTO ----------
 async function startHost2PBridgeIfNeeded() {
   if (!isDirectHost2PSession.value || !activeRoom.value || remotePlayHost) return
   try {
@@ -885,6 +947,8 @@ async function handleIframeMessage(ev) {
       isBooting.value = false
       startHost2PBridgeIfNeeded()
     }, 350)
+  } else if (ev.data.type === 'ejs-netplay-modal') {
+    netplayModalOpen.value = Boolean(ev.data.open)
   } else if (ev.data.type === 'ejs-netplay-status') {
     netplayAutoState.value = ev.data.state || 'idle'
     netplayAutoDetail.value = ev.data.detail || ''
@@ -898,7 +962,7 @@ async function handleIframeMessage(ev) {
   }
 }
 
-async function prefetchRomWithProgress(url) {
+async function downloadRomBlobWithProgress(url) {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 
@@ -906,7 +970,7 @@ async function prefetchRomWithProgress(url) {
   if (!res.body || typeof res.body.getReader !== 'function') {
     const blob = await res.blob()
     loadPercent.value = 72
-    return URL.createObjectURL(blob)
+    return blob
   }
 
   const reader = res.body.getReader()
@@ -928,8 +992,7 @@ async function prefetchRomWithProgress(url) {
     }
   }
 
-  const blob = new Blob(chunks, { type: 'application/octet-stream' })
-  return URL.createObjectURL(blob)
+  return new Blob(chunks, { type: 'application/octet-stream' })
 }
 
 onMounted(async () => {
@@ -939,14 +1002,15 @@ onMounted(async () => {
   }, 11000)
 
   if (isNetplay2PSession.value && effectiveNetplayUrl.value) {
-    loadStage.value = 'Despertando servidor Render 2P...'
+    loadStage.value = 'Verificando servidor Render 2P...'
     lobby.wakeNetplayServer(false)
   }
 
+  // 1. Revisar Bóveda Offline fijada (prioridad máxima)
   const offlineRec = await getOfflineRomRecord(props.game.id).catch(() => null)
   if (offlineRec?.romBlob) {
     loadStage.value = 'Leyendo desde Bóveda Offline...'
-    loadPercent.value = 70
+    loadPercent.value = 72
     loadDetail.value = formatBytes(offlineRec.sizeBytes)
     const romObjUrl = URL.createObjectURL(offlineRec.romBlob)
     createdBlobUrls.push(romObjUrl)
@@ -956,27 +1020,80 @@ onMounted(async () => {
       createdBlobUrls.push(biosObjUrl)
       resolvedBiosUrl.value = biosObjUrl
     }
-    usingOfflineCache.value = true
+    romLoadSource.value = 'offline'
   } else if (props.game.isLocal || props.game.romUrl.startsWith('blob:')) {
+    // 2. ROM local cargada por el usuario
     loadStage.value = 'Preparando ROM local...'
-    loadPercent.value = 70
+    loadPercent.value = 72
     resolvedRomUrl.value = props.game.romUrl
     resolvedBiosUrl.value = props.game.biosUrl || ''
+    romLoadSource.value = 'local'
   } else {
-    loadStage.value = 'Descargando ROM desde la nube...'
-    loadPercent.value = 10
-    try {
-      const blobUrl = await prefetchRomWithProgress(props.game.romUrl)
-      createdBlobUrls.push(blobUrl)
-      resolvedRomUrl.value = blobUrl
-    } catch {
-      resolvedRomUrl.value = props.game.romUrl
+    // 3. Revisar Caché Automático del Navegador (evita volver a descargar desde Cloudflare R2)
+    const cachedRec = await getCachedRom(props.game.id, props.game.romUrl).catch(() => null)
+    if (cachedRec?.romBlob) {
+      loadStage.value = 'Cargando desde caché del navegador (0 MB)...'
+      loadPercent.value = 74
+      loadDetail.value = `${formatBytes(cachedRec.sizeBytes)} · Caché`
+      const romObjUrl = URL.createObjectURL(cachedRec.romBlob)
+      createdBlobUrls.push(romObjUrl)
+      resolvedRomUrl.value = romObjUrl
+      if (cachedRec.biosBlob) {
+        const biosObjUrl = URL.createObjectURL(cachedRec.biosBlob)
+        createdBlobUrls.push(biosObjUrl)
+        resolvedBiosUrl.value = biosObjUrl
+      } else {
+        resolvedBiosUrl.value = props.game.biosUrl || ''
+      }
+      romLoadSource.value = 'cache'
+    } else {
+      // 4. Primera descarga desde R2 + guardado automático en IndexedDB para futuras sesiones
+      loadStage.value = 'Descargando ROM desde la nube...'
+      loadPercent.value = 10
+      try {
+        const romBlob = await downloadRomBlobWithProgress(props.game.romUrl)
+        let biosBlob = null
+        if (props.game.biosUrl) {
+          try {
+            const bRes = await fetch(props.game.biosUrl)
+            if (bRes.ok) biosBlob = await bRes.blob()
+          } catch {}
+        }
+
+        const romObjUrl = URL.createObjectURL(romBlob)
+        createdBlobUrls.push(romObjUrl)
+        resolvedRomUrl.value = romObjUrl
+
+        if (biosBlob) {
+          const biosObjUrl = URL.createObjectURL(biosBlob)
+          createdBlobUrls.push(biosObjUrl)
+          resolvedBiosUrl.value = biosObjUrl
+        } else {
+          resolvedBiosUrl.value = props.game.biosUrl || ''
+        }
+
+        // Guarda en caché del navegador en segundo plano sin frenar el arranque
+        putCachedRom({
+          id: props.game.id,
+          title: props.game.title,
+          system: props.game.system,
+          fileName: originalFileName.value,
+          romUrl: props.game.romUrl,
+          romBlob,
+          biosBlob,
+        })
+          .then(() => library.refreshOfflineStatus())
+          .catch(() => {})
+      } catch {
+        resolvedRomUrl.value = props.game.romUrl
+        resolvedBiosUrl.value = props.game.biosUrl || ''
+      }
+      romLoadSource.value = 'cloud'
     }
-    resolvedBiosUrl.value = props.game.biosUrl || ''
   }
 
   loadStage.value = `Cargando núcleo ${activeCore.value}...`
-  loadPercent.value = 76
+  loadPercent.value = 78
 
   const existing = await library.loadBestQuickState(props.game.id).catch(() => null)
   hasQuickSave.value = Boolean(existing?.state)
@@ -1010,12 +1127,21 @@ function cycleCrtOverlay() {
   library.updateEmuPrefs({ crtOverlay: next })
 }
 
+// FIX v0.13: Cambio en vivo entre Carcasa / Clásica (EJS) / Limpia SIN reiniciar ni perder la partida
 function setControlMode(mode) {
   library.updateEmuPrefs({ controlMode: mode })
-  isBooting.value = true
-  loadStage.value = 'Aplicando controles...'
-  loadPercent.value = 82
-  reloadCounter.value++
+  initialHideNativePad.value = mode !== 'native'
+  iframeRef.value?.contentWindow?.postMessage(
+    { type: 'ejs-set-native-pad', visible: mode === 'native' },
+    '*'
+  )
+  showToast(
+    mode === 'atlas'
+      ? 'Carcasa Atlas activada (sin reiniciar)'
+      : mode === 'native'
+        ? 'Controles clásicos EmulatorJS activados'
+        : 'Vista limpia activada'
+  )
 }
 
 function toggleNativeMenuForAdmin(enabled) {
@@ -1080,13 +1206,20 @@ const crtLabel = computed(() => {
         <span class="h-2 w-2 rounded-full bg-cyan-400 shrink-0"></span>
         <h2 class="text-xs font-bold text-white truncate">{{ game.title }}</h2>
         <span
-          v-if="usingOfflineCache"
-          class="hidden md:inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-bold text-emerald-300"
+          v-if="romLoadSource === 'offline'"
+          class="hidden md:inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] font-bold text-emerald-300 shrink-0"
         >
           <WifiOff class="h-2.5 w-2.5" /> OFFLINE
         </span>
+        <span
+          v-else-if="romLoadSource === 'cache'"
+          class="hidden md:inline-flex items-center gap-0.5 rounded bg-cyan-500/15 px-1 py-0.2 text-[9px] font-bold text-cyan-300 shrink-0"
+          title="Cargado instantáneamente desde caché del navegador"
+        >
+          <HardDrive class="h-2.5 w-2.5" /> CACHÉ
+        </span>
 
-        <!-- BOTÓN 1-TOQUE NETPLAY (con estado en vivo de Auto-Netplay) -->
+        <!-- BOTÓN 1-TOQUE NETPLAY -->
         <button
           v-if="isNetplay2PSession"
           @click="triggerOpenNetplay"
@@ -1113,26 +1246,36 @@ const crtLabel = computed(() => {
           </span>
         </button>
 
-        <!-- Código de sala copiable -->
-        <button
-          v-if="activeRoom"
-          @click="copyRoomCode"
-          :class="[
-            'flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-black cursor-pointer shrink-0 transition',
-            isDirectHost2PSession && connectedP2Guests.length
-              ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-              : 'border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200',
-          ]"
-          title="Copiar código de sala"
-        >
-          <Users class="h-3 w-3" />
-          <span>{{ activeRoom.code }}</span>
-          <span v-if="isDirectHost2PSession" class="hidden sm:inline font-semibold">
-            · {{ connectedP2Guests.length ? `P2: ${connectedP2Guests[0].displayName}` : 'Esperando P2' }}
-          </span>
-          <Check v-if="copiedRoom" class="h-2.5 w-2.5 text-emerald-300" />
-          <Copy v-else class="h-2.5 w-2.5" />
-        </button>
+        <!-- Código de sala + botón cerrar rápido para Host/Admin -->
+        <div v-if="activeRoom" class="flex items-center gap-0.5 shrink-0">
+          <button
+            @click="copyRoomCode"
+            :class="[
+              'flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-black cursor-pointer transition',
+              isDirectHost2PSession && connectedP2Guests.length
+                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                : 'border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200',
+            ]"
+            title="Copiar código de sala"
+          >
+            <Users class="h-3 w-3" />
+            <span>{{ activeRoom.code }}</span>
+            <span v-if="isDirectHost2PSession" class="hidden sm:inline font-semibold">
+              · {{ connectedP2Guests.length ? `P2: ${connectedP2Guests[0].displayName}` : 'Esperando P2' }}
+            </span>
+            <Check v-if="copiedRoom" class="h-2.5 w-2.5 text-emerald-300" />
+            <Copy v-else class="h-2.5 w-2.5" />
+          </button>
+
+          <button
+            v-if="lobby.canCloseRoom(activeRoom)"
+            @click="handleCloseRoomFromGame"
+            class="rounded-md border border-red-500/40 bg-red-500/15 p-1 text-red-300 hover:bg-red-500/30 cursor-pointer"
+            title="Cerrar esta sala 2P definitivamente"
+          >
+            <Trash2 class="h-3 w-3" />
+          </button>
+        </div>
       </div>
 
       <div class="flex items-center gap-1 shrink-0">
@@ -1272,7 +1415,7 @@ const crtLabel = computed(() => {
       </button>
     </div>
 
-    <!-- Barra discreta de estado Auto-Netplay (se cierra con X) -->
+    <!-- Barra discreta de estado Netplay con botón rápido Reanudar por si el emulador pausó -->
     <div
       v-if="isNetplay2PSession && !isBooting && showNetplayTip && !hudCollapsed"
       class="relative z-20 flex items-center justify-between gap-2 border-b border-fuchsia-500/30 bg-fuchsia-950/75 px-3 py-1 text-[11px] text-fuchsia-100"
@@ -1283,16 +1426,25 @@ const crtLabel = computed(() => {
           netplayAutoDetail ||
           (lobby.adminAutoNetplay
             ? lobby.isHostOfActiveRoom
-              ? 'Enlazando tu sala automáticamente con Render...'
-              : `Buscando la sala ${activeRoom.code} de ${activeRoom.hostName}...`
+              ? 'Abriendo ventana Netplay...'
+              : `Buscando sala ${activeRoom.code} de ${activeRoom.hostName}...`
             : lobby.isHostOfActiveRoom
               ? `Toca "Conectar 2P" arriba → Crear sala (${activeRoom.code}).`
               : `Toca "Conectar 2P" arriba → Unirse a ${activeRoom.code}.`)
         }}
       </p>
-      <button @click="showNetplayTip = false" class="text-fuchsia-300 hover:text-white cursor-pointer shrink-0">
-        <X class="h-3.5 w-3.5" />
-      </button>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          @click="triggerResumeGame"
+          class="rounded bg-zinc-900/90 border border-fuchsia-400/40 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-zinc-800 cursor-pointer"
+          title="Cierra el diálogo Netplay y reanuda el juego"
+        >
+          Reanudar
+        </button>
+        <button @click="showNetplayTip = false" class="text-fuchsia-300 hover:text-white cursor-pointer">
+          <X class="h-3.5 w-3.5" />
+        </button>
+      </div>
     </div>
 
     <div
@@ -1302,16 +1454,15 @@ const crtLabel = computed(() => {
       {{ toastMsg }}
     </div>
 
-    <!-- ÁREA DE JUEGO -->
+    <!-- ÁREA DE JUEGO: UN SOLO <ConsoleShell> + UN SOLO <iframe> (CERO recargas al cambiar controles o rotar) -->
     <div class="relative flex-1 min-h-0 flex items-center justify-center bg-black overflow-hidden">
       <ConsoleShell
-        v-if="useAtlasShell"
         :game="game"
         :spacing="prefs.buttonSpacing || 'wide'"
         :button-size="prefs.buttonSize || 'comfort'"
         :opacity="Number(prefs.controlsOpacity || 80)"
         :haptics="prefs.haptics !== false"
-        :show-controls="true"
+        :show-controls="useAtlasShell"
         @input="forwardShellInput"
       >
         <div
@@ -1328,30 +1479,11 @@ const crtLabel = computed(() => {
             class="h-full w-full border-0"
             allow="autoplay; fullscreen; gamepad"
           ></iframe>
-          <div v-if="prefs.crtOverlay === 'light'" class="pointer-events-none absolute inset-0 crt-scanlines-light crt-vignette"></div>
-          <div v-if="prefs.crtOverlay === 'strong'" class="pointer-events-none absolute inset-0 crt-scanlines-strong crt-vignette"></div>
+          <!-- Oculta el oscurecimiento CRT cuando el popup de Netplay está abierto -->
+          <div v-if="!netplayModalOpen && prefs.crtOverlay === 'light'" class="pointer-events-none absolute inset-0 crt-scanlines-light crt-vignette"></div>
+          <div v-if="!netplayModalOpen && prefs.crtOverlay === 'strong'" class="pointer-events-none absolute inset-0 crt-scanlines-strong crt-vignette"></div>
         </div>
       </ConsoleShell>
-
-      <div v-else class="relative h-full w-full flex items-center justify-center bg-black">
-        <div
-          :class="[
-            'relative h-full bg-black overflow-hidden',
-            prefs.aspectRatio === '4:3' ? 'w-full sm:w-auto sm:aspect-[4/3] max-w-full' : 'w-full',
-          ]"
-        >
-          <iframe
-            v-if="readyToMount"
-            ref="iframeRef"
-            :key="reloadCounter"
-            :srcdoc="iframeHtml"
-            class="h-full w-full border-0"
-            allow="autoplay; fullscreen; gamepad"
-          ></iframe>
-          <div v-if="prefs.crtOverlay === 'light'" class="pointer-events-none absolute inset-0 crt-scanlines-light crt-vignette"></div>
-          <div v-if="prefs.crtOverlay === 'strong'" class="pointer-events-none absolute inset-0 crt-scanlines-strong crt-vignette"></div>
-        </div>
-      </div>
 
       <!-- PANTALLA DE CARGA ÚNICA -->
       <transition name="fade">
@@ -1465,13 +1597,13 @@ const crtLabel = computed(() => {
 
         <div class="space-y-2">
           <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-            <Gamepad2 class="h-3.5 w-3.5 text-cyan-400" /> Controles y Carcasa
+            <Gamepad2 class="h-3.5 w-3.5 text-cyan-400" /> Controles (cambio en vivo)
           </label>
           <div class="grid grid-cols-3 gap-1.5">
             <button
               v-for="opt in [
                 { id: 'atlas', label: 'Carcasa' },
-                { id: 'native', label: 'EJS' },
+                { id: 'native', label: 'Clásica' },
                 { id: 'clean', label: 'Limpia' },
               ]"
               :key="opt.id"

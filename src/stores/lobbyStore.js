@@ -17,6 +17,8 @@ import { getCoreForGame } from '../services/coreMapper'
 import { useAuthStore } from './authStore'
 
 const STORAGE_ACTIVE_ROOM = 'atlas_active_room_v1'
+const STORAGE_MP_MODE = 'atlas_admin_mp_mode_v1'
+const STORAGE_AUTO_NETPLAY = 'atlas_admin_auto_netplay_v1'
 
 export const useLobbyStore = defineStore('lobby', () => {
   const auth = useAuthStore()
@@ -25,11 +27,10 @@ export const useLobbyStore = defineStore('lobby', () => {
   const customNetplayUrl = ref(localStorage.getItem('atlas_netplay_url') || '')
   const globalNetplayUrl = ref('')
 
-  // Control exclusivo del Administrador (guardado en Firebase platform/settings):
-  // 'netplay' = Servidor Render (60 FPS nativos, audio y cero calentamiento)
-  // 'direct'  = 2P Directo WebRTC (1 clic sin servidor externo)
-  const adminMultiplayerMode = ref('netplay')
-  const adminAutoNetplay = ref(true)
+  // Control exclusivo del Administrador (sincronizado con Firebase platform/settings + respaldo local)
+  const storedMode = localStorage.getItem(STORAGE_MP_MODE)
+  const adminMultiplayerMode = ref(storedMode === 'direct' ? 'direct' : 'netplay')
+  const adminAutoNetplay = ref(localStorage.getItem(STORAGE_AUTO_NETPLAY) !== 'false')
 
   const rooms = ref([])
   const generalMessages = ref([])
@@ -39,8 +40,9 @@ export const useLobbyStore = defineStore('lobby', () => {
   // Cuando Jugador 2 entra en modo Directo WebRTC (RemotePlayer2View)
   const remoteP2Active = ref(false)
 
-  // Estado del servidor Netplay en Render (Auto-Wake + Keep-Alive)
+  // Estado real del servidor Netplay en Render
   const netplayWakeState = ref('idle') // 'idle' | 'waking' | 'ready' | 'error'
+  const netplayWakeDetail = ref('')
   let lastWakeAt = 0
   let keepAliveTimer = null
 
@@ -53,8 +55,6 @@ export const useLobbyStore = defineStore('lobby', () => {
     () => (customNetplayUrl.value || globalNetplayUrl.value || '').trim().replace(/\/+$/, '')
   )
 
-  // Modo efectivo para nuevas salas: usa Render Netplay si el Admin lo eligió Y hay URL configurada;
-  // si falta la URL de Render, cae automáticamente a 'direct' para que nunca falle.
   const effectiveMultiplayerMode = computed(() => {
     if (adminMultiplayerMode.value === 'direct') return 'direct'
     return effectiveNetplayUrl.value ? 'netplay' : 'direct'
@@ -64,15 +64,8 @@ export const useLobbyStore = defineStore('lobby', () => {
     () => rooms.value.find((r) => r.id === activeRoomId.value) || null
   )
 
-  const activeRoomMode = computed(() => {
-    if (!activeRoom.value) return effectiveMultiplayerMode.value
-    const roomDeclared = activeRoom.value.mode
-    if (roomDeclared === 'direct') return 'direct'
-    if (roomDeclared === 'netplay') {
-      return activeRoom.value.netplayUrl || effectiveNetplayUrl.value ? 'netplay' : 'direct'
-    }
-    return effectiveMultiplayerMode.value
-  })
+  // Obedece siempre el motor elegido actualmente por el Administrador (evita que salas viejas fuercen Render)
+  const activeRoomMode = computed(() => effectiveMultiplayerMode.value)
 
   const isHostOfActiveRoom = computed(
     () => Boolean(activeRoom.value && activeRoom.value.hostUid === auth.uid)
@@ -97,6 +90,12 @@ export const useLobbyStore = defineStore('lobby', () => {
     }
   }
 
+  function setLocalMpMode(mode) {
+    const clean = mode === 'direct' ? 'direct' : 'netplay'
+    adminMultiplayerMode.value = clean
+    localStorage.setItem(STORAGE_MP_MODE, clean)
+  }
+
   function setPlayerName(name) {
     playerName.value = name.trim() || 'Player_1'
     localStorage.setItem('atlas_player_name', playerName.value)
@@ -110,8 +109,8 @@ export const useLobbyStore = defineStore('lobby', () => {
   async function saveGlobalMultiplayerMode(mode) {
     if (!auth.isAdmin) throw new Error('Solo el Administrador puede cambiar el motor Multijugador.')
     const cleanMode = mode === 'direct' ? 'direct' : 'netplay'
+    setLocalMpMode(cleanMode)
     await savePlatformSettingsToCloud({ multiplayerMode: cleanMode })
-    adminMultiplayerMode.value = cleanMode
     if (cleanMode === 'netplay' && effectiveNetplayUrl.value) {
       wakeNetplayServer(false)
     }
@@ -130,8 +129,9 @@ export const useLobbyStore = defineStore('lobby', () => {
   async function saveGlobalAutoNetplay(enabled) {
     if (!auth.isAdmin) throw new Error('Solo el Administrador puede cambiar Auto-Netplay.')
     const clean = Boolean(enabled)
-    await savePlatformSettingsToCloud({ autoNetplay: clean })
     adminAutoNetplay.value = clean
+    localStorage.setItem(STORAGE_AUTO_NETPLAY, String(clean))
+    await savePlatformSettingsToCloud({ autoNetplay: clean })
   }
 
   async function saveGlobalMultiplayerSettings({ mode, netplayUrl, autoNetplay = true }) {
@@ -139,27 +139,29 @@ export const useLobbyStore = defineStore('lobby', () => {
     const cleanMode = mode === 'direct' ? 'direct' : 'netplay'
     const cleanUrl = (netplayUrl || '').trim().replace(/\/+$/, '')
     const cleanAuto = autoNetplay !== false
+    setLocalMpMode(cleanMode)
+    adminAutoNetplay.value = cleanAuto
+    localStorage.setItem(STORAGE_AUTO_NETPLAY, String(cleanAuto))
     await savePlatformSettingsToCloud({
       multiplayerMode: cleanMode,
       netplayUrl: cleanUrl,
       autoNetplay: cleanAuto,
     })
-    adminMultiplayerMode.value = cleanMode
     globalNetplayUrl.value = cleanUrl
-    adminAutoNetplay.value = cleanAuto
     if (cleanMode === 'netplay' && cleanUrl) {
       wakeNetplayServer(true)
     }
   }
 
   /**
-   * Pulso silencioso para despertar Render automáticamente antes de jugar
-   * sin que los jugadores tengan que abrir pestañas externas.
+   * Prueba real del servidor Render (/list con CORS) para no reportar falsos positivos
+   * cuando Render devuelve 404/502 o aún no responde al protocolo de EmulatorJS.
    */
   async function wakeNetplayServer(force = false) {
     const url = effectiveNetplayUrl.value
     if (!url) {
       netplayWakeState.value = 'idle'
+      netplayWakeDetail.value = ''
       return false
     }
     const now = Date.now()
@@ -167,17 +169,36 @@ export const useLobbyStore = defineStore('lobby', () => {
       return true
     }
     netplayWakeState.value = 'waking'
+    netplayWakeDetail.value = 'Verificando servidor Render...'
     try {
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 30000)
-      await fetch(url, { mode: 'no-cors', cache: 'no-store', signal: controller.signal })
+      const timer = setTimeout(() => controller.abort(), 32000)
+      const res = await fetch(`${url}/list`, { mode: 'cors', cache: 'no-store', signal: controller.signal })
       clearTimeout(timer)
+      if (!res.ok) {
+        netplayWakeState.value = 'error'
+        netplayWakeDetail.value = `Render respondió HTTP ${res.status} en /list`
+        return false
+      }
       lastWakeAt = Date.now()
       netplayWakeState.value = 'ready'
+      netplayWakeDetail.value = 'Servidor Netplay operativo (/list OK)'
       return true
     } catch {
-      netplayWakeState.value = 'error'
-      return false
+      // Fallback: si CORS bloqueó /list, intenta un ping simple para despertar la instancia
+      try {
+        const controller2 = new AbortController()
+        const timer2 = setTimeout(() => controller2.abort(), 20000)
+        await fetch(url, { mode: 'no-cors', cache: 'no-store', signal: controller2.signal })
+        clearTimeout(timer2)
+        netplayWakeState.value = 'error'
+        netplayWakeDetail.value = 'Render respondió pero /list no devolvió CORS OK (revisa logs de Render)'
+        return false
+      } catch {
+        netplayWakeState.value = 'error'
+        netplayWakeDetail.value = 'No se pudo conectar con Render (verifica la URL o si sigue despertando)'
+        return false
+      }
     }
   }
 
@@ -206,9 +227,17 @@ export const useLobbyStore = defineStore('lobby', () => {
 
     if (!unsubSettings) {
       unsubSettings = subscribePlatformSettings((settings) => {
-        globalNetplayUrl.value = (settings?.netplayUrl || '').trim().replace(/\/+$/, '')
-        adminMultiplayerMode.value = settings?.multiplayerMode === 'direct' ? 'direct' : 'netplay'
-        adminAutoNetplay.value = settings?.autoNetplay !== false
+        if (typeof settings?.netplayUrl === 'string') {
+          globalNetplayUrl.value = settings.netplayUrl.trim().replace(/\/+$/, '')
+        }
+        // Solo sobreescribe si Firebase realmente trajo un valor explícito
+        if (settings?.multiplayerMode === 'direct' || settings?.multiplayerMode === 'netplay') {
+          setLocalMpMode(settings.multiplayerMode)
+        }
+        if (typeof settings?.autoNetplay === 'boolean') {
+          adminAutoNetplay.value = settings.autoNetplay
+          localStorage.setItem(STORAGE_AUTO_NETPLAY, String(settings.autoNetplay))
+        }
         if (adminMultiplayerMode.value === 'netplay' && globalNetplayUrl.value) {
           wakeNetplayServer(false)
         }
@@ -219,7 +248,6 @@ export const useLobbyStore = defineStore('lobby', () => {
       unsubRooms = subscribeMultiplayerRooms((list) => {
         rooms.value = list
 
-        // RECONEXIÓN AUTOMÁTICA tras recargar navegador o perder señal:
         const myHosted = list.find((r) => r.hostUid === auth.uid)
         if (myHosted) {
           if (activeRoomId.value !== myHosted.id) {
@@ -281,6 +309,25 @@ export const useLobbyStore = defineStore('lobby', () => {
     generalMessages.value = []
   }
 
+  function canCloseRoom(room) {
+    if (!room || !auth.uid) return false
+    return Boolean(auth.isAdmin || room.hostUid === auth.uid)
+  }
+
+  async function closeRoom(room) {
+    if (!room?.id) return
+    if (!canCloseRoom(room)) {
+      throw new Error('Solo el creador de la sala o el Administrador puede cerrarla.')
+    }
+    if (activeRoomId.value === room.id) {
+      stopKeepAlive()
+      remoteP2Active.value = false
+      reclaimedRoomId = null
+      persistActiveRoomId(null)
+    }
+    await leaveMultiplayerRoomInCloud(room.id, auth.uid, true)
+  }
+
   async function createRoom(game, roomName = '') {
     if (!auth.canAccessCloudCatalog) throw new Error('Necesitas una cuenta aprobada para crear salas 2P.')
     const modeToUse = effectiveMultiplayerMode.value
@@ -314,7 +361,7 @@ export const useLobbyStore = defineStore('lobby', () => {
   async function joinRoom(room) {
     if (!auth.canAccessCloudCatalog) throw new Error('Necesitas una cuenta aprobada para unirte a una sala 2P.')
     if (!room?.id) throw new Error('Sala no disponible.')
-    if ((room.mode || effectiveMultiplayerMode.value) === 'netplay') {
+    if (effectiveMultiplayerMode.value === 'netplay') {
       wakeNetplayServer(false)
     }
     if (room.hostUid !== auth.uid) {
@@ -370,7 +417,8 @@ export const useLobbyStore = defineStore('lobby', () => {
     reclaimedRoomId = null
     persistActiveRoomId(null)
     if (id && auth.uid) {
-      await leaveMultiplayerRoomInCloud(id, auth.uid, room?.hostUid === auth.uid)
+      const shouldDestroy = Boolean(room && (room.hostUid === auth.uid || auth.isAdmin))
+      await leaveMultiplayerRoomInCloud(id, auth.uid, shouldDestroy)
     }
   }
 
@@ -408,6 +456,7 @@ export const useLobbyStore = defineStore('lobby', () => {
     effectiveMultiplayerMode,
     activeRoomMode,
     netplayWakeState,
+    netplayWakeDetail,
     rooms,
     generalMessages,
     activeRoomId,
@@ -416,6 +465,8 @@ export const useLobbyStore = defineStore('lobby', () => {
     activeRoomMessages,
     pendingJoinCode,
     remoteP2Active,
+    canCloseRoom,
+    closeRoom,
     setPlayerName,
     setNetplayServerUrl,
     saveGlobalMultiplayerMode,

@@ -6,7 +6,6 @@ import {
   Heart,
   Clock,
   HardDrive,
-  Globe,
   Cpu,
   DownloadCloud,
   Trash2,
@@ -26,13 +25,12 @@ const library = useLibraryStore()
 const auth = useAuthStore()
 const stats = useStatsStore()
 
-const tempNetplay = ref(lobby.netplayServerUrl)
 const syncMsg = ref('')
 
-function saveNetplay() {
-  lobby.setNetplayServerUrl(tempNetplay.value)
-  syncMsg.value = 'URL de Netplay guardada.'
-  setTimeout(() => (syncMsg.value = ''), 2000)
+async function handleClearCache() {
+  await library.clearBrowserRomCache()
+  syncMsg.value = 'Caché de ROMs vaciada.'
+  setTimeout(() => (syncMsg.value = ''), 2200)
 }
 
 async function handleManualSync() {
@@ -196,26 +194,30 @@ function daysLeft(expiresAt) {
           </p>
         </div>
 
-        <!-- Netplay -->
+        <!-- Caché Automática de ROMs del Navegador -->
         <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 space-y-2">
-          <p class="text-xs font-bold uppercase tracking-wider text-fuchsia-400 flex items-center gap-1.5">
-            <Globe class="h-3.5 w-3.5" /> Netplay 2P (Siguiente Fase)
-          </p>
-          <div class="flex gap-1.5">
-            <input
-              v-model="tempNetplay"
-              type="url"
-              placeholder="URL Servidor WebRTC"
-              class="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:border-cyan-400 focus:outline-none"
-            />
-            <button @click="saveNetplay" class="rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-zinc-700 cursor-pointer">
-              OK
-            </button>
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+              <HardDrive class="h-3.5 w-3.5" /> Caché Rápida ({{ library.browserCacheSummary.count }})
+            </p>
+            <span class="text-[11px] font-mono text-zinc-400">
+              {{ formatBytes(library.browserCacheSummary.totalBytes) }}
+            </span>
           </div>
+          <p class="text-[11px] text-zinc-400 leading-relaxed">
+            Las ROMs abiertas se guardan automáticamente aquí para no volver a descargarlas de la nube.
+          </p>
+          <button
+            v-if="library.browserCacheSummary.count"
+            @click="handleClearCache"
+            class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 py-1.5 text-xs font-bold text-zinc-300 hover:border-red-500/40 hover:text-red-300 cursor-pointer"
+          >
+            <Trash2 class="h-3.5 w-3.5" /> Vaciar caché del navegador
+          </button>
         </div>
       </div>
 
-      <p class="pt-4 text-[11px] text-zinc-500 font-mono">AtlasProyect v0.12 — Auto-Netplay Render + 2P Híbrido</p>
+      <p class="pt-4 text-[11px] text-zinc-500 font-mono">AtlasProyect v0.13 — Caché ROMs + Cambio en Vivo + Netplay Fix</p>
     </aside>
   </div>
 </template>

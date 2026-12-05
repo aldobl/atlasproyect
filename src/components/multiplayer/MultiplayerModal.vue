@@ -15,6 +15,7 @@ import {
   Globe,
   Loader2,
   CheckCircle2,
+  Trash2,
 } from 'lucide-vue-next'
 import { useLobbyStore } from '../../stores/lobbyStore'
 import { useLibraryStore } from '../../stores/libraryStore'
@@ -154,6 +155,15 @@ async function copyInvite(code) {
   setTimeout(() => (copiedCode.value = ''), 2000)
 }
 
+async function handleCloseListedRoom(room) {
+  errMsg.value = ''
+  try {
+    await lobby.closeRoom(room)
+  } catch (err) {
+    errMsg.value = err.message
+  }
+}
+
 async function leaveRoom() {
   await lobby.leaveActiveRoom()
   activeTab.value = 'rooms'
@@ -291,12 +301,22 @@ async function leaveRoom() {
                 </div>
               </div>
 
-              <button
-                @click="handleJoinRoom(room, true)"
-                class="shrink-0 rounded-xl bg-cyan-400 px-4 py-2 text-xs font-black text-zinc-950 hover:bg-cyan-300 cursor-pointer"
-              >
-                {{ room.hostUid === auth.uid ? 'Volver' : room.status === 'playing' ? 'Jugar 2P' : 'Entrar' }}
-              </button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  @click="handleJoinRoom(room, true)"
+                  class="rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-black text-zinc-950 hover:bg-cyan-300 cursor-pointer"
+                >
+                  {{ room.hostUid === auth.uid ? 'Volver' : room.status === 'playing' ? 'Jugar 2P' : 'Entrar' }}
+                </button>
+                <button
+                  v-if="lobby.canCloseRoom(room)"
+                  @click="handleCloseListedRoom(room)"
+                  class="rounded-xl border border-red-500/40 bg-red-500/15 p-2 text-red-300 hover:bg-red-500/30 cursor-pointer"
+                  title="Cerrar esta sala definitivamente"
+                >
+                  <Trash2 class="h-4 w-4" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -416,7 +436,7 @@ async function leaveRoom() {
             class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 py-2 text-xs font-bold text-red-300 hover:bg-red-500/20 cursor-pointer"
           >
             <LogOut class="h-3.5 w-3.5" />
-            {{ lobby.isHostOfActiveRoom ? 'Cerrar Sala 2P definitivamente' : 'Salir de la Sala' }}
+            {{ lobby.canCloseRoom(lobby.activeRoom) ? 'Cerrar Sala 2P definitivamente' : 'Salir de la Sala' }}
           </button>
         </div>
 

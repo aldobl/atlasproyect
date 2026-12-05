@@ -81,11 +81,10 @@ const hasShoulders = computed(() => ['gba', '4btn', 'arcade6'].includes(profile.
 const isArcade = computed(() => ['arcade4', 'arcade6'].includes(profile.value))
 const selectLabel = computed(() => (isArcade.value ? 'COIN' : 'SELECT'))
 
-// Clases dinámicas de tamaño para mayor comodidad en pulgares
 const btnSizeCls = computed(() => {
   if (props.buttonSize === 'large') return 'h-16 w-16 text-xl'
   if (props.buttonSize === 'compact') return 'h-12 w-12 text-sm'
-  return 'h-14 w-14 text-lg' // comfort (por defecto)
+  return 'h-14 w-14 text-lg'
 })
 
 const dpadOuterCls = computed(() => {
@@ -190,7 +189,6 @@ function onBtnUp(idx, e) {
   setButtonState(idx, false)
 }
 
-// D-Pad 8 direcciones multi-touch con zona táctil amplia
 const dpadRef = ref(null)
 const activeDpadPointer = ref(null)
 
@@ -237,21 +235,21 @@ function onDpadUp(e) {
 </script>
 
 <template>
-  <!-- ======================================================================= -->
-  <!-- MODO HORIZONTAL: PANTALLA 100% ALTURA CENTRADA + CONTROLES FLOTANTES    -->
-  <!-- Cero barras laterales opacas robando pantalla                           -->
-  <!-- ======================================================================= -->
-  <div
-    v-if="isLandscape"
-    class="relative flex h-full w-full items-center justify-center bg-black select-none touch-none overflow-hidden"
-  >
-    <!-- Pantalla al máximo de altura disponible -->
-    <div :class="['relative h-full w-full flex items-center justify-center border-x', theme.bezelBorder]">
+  <!-- CONTENEDOR ÚNICO PERSISTENTE: el <slot /> NUNCA se desmonta al rotar o cambiar entre Carcasa / Clásica / Limpia -->
+  <div class="relative flex h-full w-full flex-col bg-black select-none touch-none overflow-hidden">
+    <!-- PANTALLA PERSISTENTE DEL JUEGO -->
+    <div
+      :class="[
+        'relative flex-1 min-h-0 w-full flex items-center justify-center bg-black',
+        showControls && !isLandscape ? ['border-b', theme.bezelBorder] : '',
+        showControls && isLandscape ? ['border-x', theme.bezelBorder] : '',
+      ]"
+    >
       <slot />
     </div>
 
-    <!-- Controles flotantes ergonómicos sobre los costados naturales (opacity configurable) -->
-    <template v-if="showControls">
+    <!-- CONTROLES FLOTANTES EN HORIZONTAL -->
+    <template v-if="showControls && isLandscape">
       <!-- Lado izquierdo flotante: L + D-Pad + Select -->
       <div
         class="pointer-events-none absolute inset-y-0 left-0 z-10 flex flex-col items-start justify-between p-3 sm:p-4"
@@ -271,7 +269,6 @@ function onDpadUp(e) {
         </button>
         <div v-else class="h-6"></div>
 
-        <!-- Cruceta 8 direcciones -->
         <div
           ref="dpadRef"
           @pointerdown="onDpadDown"
@@ -315,7 +312,7 @@ function onDpadUp(e) {
         </button>
       </div>
 
-      <!-- Lado derecho flotante: R + Botones ergonómicos + Start -->
+      <!-- Lado derecho flotante: R + Botones + Start -->
       <div
         class="pointer-events-none absolute inset-y-0 right-0 z-10 flex flex-col items-end justify-between p-3 sm:p-4"
         :style="{ opacity: (opacity || 80) / 100 }"
@@ -334,7 +331,6 @@ function onDpadUp(e) {
         </button>
         <div v-else class="h-6"></div>
 
-        <!-- Botones de acción -->
         <div class="pointer-events-auto flex items-center justify-center">
           <div
             v-if="actionLayout.mode === 'two'"
@@ -436,27 +432,12 @@ function onDpadUp(e) {
         </button>
       </div>
     </template>
-  </div>
 
-  <!-- ======================================================================= -->
-  <!-- MODO VERTICAL: PANTALLA EDGE-TO-EDGE CENTRADA + DECK ERGONÓMICO ABAJO   -->
-  <!-- Sin barra POWER ni marcos gruesos que desperdicien espacio              -->
-  <!-- ======================================================================= -->
-  <div
-    v-else
-    class="flex h-full w-full flex-col bg-black select-none touch-none overflow-hidden"
-  >
-    <!-- Pantalla de juego centrada con máximo ancho/alto disponible -->
-    <div :class="['relative flex-1 min-h-0 w-full flex items-center justify-center bg-black border-b', theme.bezelBorder]">
-      <slot />
-    </div>
-
-    <!-- Deck inferior de carcasa ergonómica -->
+    <!-- DECK INFERIOR EN VERTICAL -->
     <div
-      v-if="showControls"
+      v-if="showControls && !isLandscape"
       :class="['w-full shrink-0 bg-gradient-to-b border-t px-3 pt-2.5 pb-4 space-y-2.5', theme.deck]"
     >
-      <!-- Fila compacta L / Marca sutil / R (cero espacio desperdiciado) -->
       <div class="mx-auto flex max-w-md items-center justify-between gap-2 px-1">
         <button
           v-if="hasShoulders"
@@ -491,9 +472,7 @@ function onDpadUp(e) {
         <div v-else class="w-12"></div>
       </div>
 
-      <!-- Zona principal de pulgares: Cruceta izquierda + Botones derecha amplios -->
       <div class="mx-auto flex max-w-md items-center justify-between px-1 py-1">
-        <!-- D-Pad ergonómico -->
         <div
           ref="dpadRef"
           @pointerdown="onDpadDown"
@@ -524,7 +503,6 @@ function onDpadUp(e) {
           </div>
         </div>
 
-        <!-- Botones de acción en arco natural del pulgar -->
         <div class="flex items-center justify-center">
           <div
             v-if="actionLayout.mode === 'two'"
@@ -614,7 +592,6 @@ function onDpadUp(e) {
         </div>
       </div>
 
-      <!-- SELECT / START compactos -->
       <div class="mx-auto flex max-w-md items-center justify-center gap-8 pt-0.5">
         <button
           @pointerdown="onBtnDown(2, $event)"

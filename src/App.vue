@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
-import { Loader2, Radio, Users, Eye, RotateCcw } from 'lucide-vue-next'
+import { Loader2, Radio, Users, Eye, RotateCcw, Trash2 } from 'lucide-vue-next'
 import { useLibraryStore } from './stores/libraryStore'
 import { useAuthStore } from './stores/authStore'
 import { useLobbyStore } from './stores/lobbyStore'
@@ -133,6 +133,14 @@ onMounted(() => {
               class="rounded-lg bg-emerald-400 px-3.5 py-1 text-xs font-black text-zinc-950 hover:bg-emerald-300 cursor-pointer"
             >
               {{ lobby.isHostOfActiveRoom || lobby.activeRoomMode === 'netplay' ? 'Volver a la Partida' : 'Reconectar como P2' }}
+            </button>
+            <button
+              v-if="lobby.canCloseRoom(lobby.activeRoom)"
+              @click="lobby.closeRoom(lobby.activeRoom)"
+              class="rounded-lg border border-red-500/40 bg-red-500/15 p-1.5 text-red-300 hover:bg-red-500/30 cursor-pointer"
+              title="Cerrar sala definitivamente"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
             </button>
           </div>
         </div>

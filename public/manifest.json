@@ -1,7 +1,7 @@
 {
   "name": "AtlasProyect — Cloud Arcade",
   "short_name": "AtlasProyect",
-  "description": "Salón arcade privado con Auto-Netplay 2P en Render, Modo Híbrido Admin, Streaming En Vivo y Chat.",
+  "description": "Salón arcade privado con caché automático de ROMs, cambio de carcasa en vivo, Netplay corregido y cierre de salas Admin/Host.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#09090b",

@@ -17,6 +17,7 @@ import {
   removeOfflineRom,
   MAX_OFFLINE_GAMES,
 } from '../services/offlineRomService'
+import { getRomCacheSummary, clearRomCache } from '../services/romCacheService'
 import {
   listPendingSyncStates,
   markStateSynced,
@@ -93,6 +94,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   // Bóveda Offline (máx 3 ROMs) y sincronización Firebase
   const offlineList = ref([])
+  const browserCacheSummary = ref({ count: 0, totalBytes: 0, ids: [] })
   const downloadingOfflineId = ref(null)
   const pendingSyncCount = ref(0)
   const syncingSaves = ref(false)
@@ -581,8 +583,14 @@ export const useLibraryStore = defineStore('library', () => {
   // ---------- BÓVEDA OFFLINE + SINCRONIZACIÓN DE PARTIDAS CON FIREBASE ----------
   async function refreshOfflineStatus() {
     offlineList.value = await listOfflineRoms().catch(() => [])
+    browserCacheSummary.value = await getRomCacheSummary().catch(() => ({ count: 0, totalBytes: 0, ids: [] }))
     const pending = await listPendingSyncStates().catch(() => [])
     pendingSyncCount.value = pending.length
+  }
+
+  async function clearBrowserRomCache() {
+    await clearRomCache()
+    await refreshOfflineStatus()
   }
 
   async function syncPendingSavesToCloud() {
@@ -812,6 +820,7 @@ export const useLibraryStore = defineStore('library', () => {
     isOnline,
     offlineList,
     offlineGames,
+    browserCacheSummary,
     downloadingOfflineId,
     pendingSyncCount,
     syncingSaves,
@@ -855,6 +864,7 @@ export const useLibraryStore = defineStore('library', () => {
     loadBestQuickState,
     downloadGameOffline,
     deleteGameOffline,
+    clearBrowserRomCache,
     launchGame,
     closeGame,
     openDetail,
