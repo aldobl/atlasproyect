@@ -47,6 +47,7 @@ const lobby = useLobbyStore()
 const activeTab = ref('live') // 'live' | 'upload' | 'users' | 'sources' | 'keys'
 const globalNetplayInput = ref(lobby.globalNetplayUrl || '')
 const selectedMpMode = ref(lobby.adminMultiplayerMode || 'netplay')
+const selectedAutoNetplay = ref(lobby.adminAutoNetplay !== false)
 const savingNetplay = ref(false)
 
 watch(
@@ -59,6 +60,12 @@ watch(
   () => lobby.adminMultiplayerMode,
   (val) => {
     selectedMpMode.value = val || 'netplay'
+  }
+)
+watch(
+  () => lobby.adminAutoNetplay,
+  (val) => {
+    selectedAutoNetplay.value = val !== false
   }
 )
 
@@ -197,6 +204,18 @@ async function handleSelectMultiplayerMode(mode) {
   }
 }
 
+async function handleToggleAutoNetplay(checked) {
+  selectedAutoNetplay.value = checked
+  try {
+    await lobby.saveGlobalAutoNetplay(checked)
+    statusMsg.value = checked
+      ? 'Auto-Netplay activado: P1 crea y P2 se une solos al lanzar la sala.'
+      : 'Auto-Netplay desactivado: los jugadores conectarán con el botón "Conectar 2P".'
+  } catch (err) {
+    errorMsg.value = err.message
+  }
+}
+
 async function handleSaveGlobalNetplay() {
   savingNetplay.value = true
   errorMsg.value = ''
@@ -205,6 +224,7 @@ async function handleSaveGlobalNetplay() {
     await lobby.saveGlobalMultiplayerSettings({
       mode: selectedMpMode.value,
       netplayUrl: globalNetplayInput.value,
+      autoNetplay: selectedAutoNetplay.value,
     })
     statusMsg.value = 'Configuración de Motor 2P y servidor Render guardada globalmente.'
   } catch (err) {
@@ -849,8 +869,21 @@ async function copySourceUrl(url) {
               <span>Pega y guarda tu URL de Render arriba; mientras esté vacía se usará 2P Directo como respaldo.</span>
             </div>
 
+            <label
+              v-if="selectedMpMode === 'netplay'"
+              class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-[11px] text-zinc-200 cursor-pointer"
+            >
+              <span>Auto-conectar Netplay (P1 crea sala y P2 se une solos)</span>
+              <input
+                type="checkbox"
+                :checked="selectedAutoNetplay"
+                @change="handleToggleAutoNetplay($event.target.checked)"
+                class="accent-fuchsia-400"
+              />
+            </label>
+
             <div
-              v-else-if="lobby.effectiveNetplayUrl"
+              v-if="lobby.effectiveNetplayUrl"
               class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-[11px]"
             >
               <span class="flex items-center gap-1.5 text-zinc-300">

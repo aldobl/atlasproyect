@@ -29,6 +29,7 @@ export const useLobbyStore = defineStore('lobby', () => {
   // 'netplay' = Servidor Render (60 FPS nativos, audio y cero calentamiento)
   // 'direct'  = 2P Directo WebRTC (1 clic sin servidor externo)
   const adminMultiplayerMode = ref('netplay')
+  const adminAutoNetplay = ref(true)
 
   const rooms = ref([])
   const generalMessages = ref([])
@@ -126,16 +127,26 @@ export const useLobbyStore = defineStore('lobby', () => {
     }
   }
 
-  async function saveGlobalMultiplayerSettings({ mode, netplayUrl }) {
+  async function saveGlobalAutoNetplay(enabled) {
+    if (!auth.isAdmin) throw new Error('Solo el Administrador puede cambiar Auto-Netplay.')
+    const clean = Boolean(enabled)
+    await savePlatformSettingsToCloud({ autoNetplay: clean })
+    adminAutoNetplay.value = clean
+  }
+
+  async function saveGlobalMultiplayerSettings({ mode, netplayUrl, autoNetplay = true }) {
     if (!auth.isAdmin) throw new Error('Solo el Administrador puede configurar el modo 2P.')
     const cleanMode = mode === 'direct' ? 'direct' : 'netplay'
     const cleanUrl = (netplayUrl || '').trim().replace(/\/+$/, '')
+    const cleanAuto = autoNetplay !== false
     await savePlatformSettingsToCloud({
       multiplayerMode: cleanMode,
       netplayUrl: cleanUrl,
+      autoNetplay: cleanAuto,
     })
     adminMultiplayerMode.value = cleanMode
     globalNetplayUrl.value = cleanUrl
+    adminAutoNetplay.value = cleanAuto
     if (cleanMode === 'netplay' && cleanUrl) {
       wakeNetplayServer(true)
     }
@@ -197,6 +208,7 @@ export const useLobbyStore = defineStore('lobby', () => {
       unsubSettings = subscribePlatformSettings((settings) => {
         globalNetplayUrl.value = (settings?.netplayUrl || '').trim().replace(/\/+$/, '')
         adminMultiplayerMode.value = settings?.multiplayerMode === 'direct' ? 'direct' : 'netplay'
+        adminAutoNetplay.value = settings?.autoNetplay !== false
         if (adminMultiplayerMode.value === 'netplay' && globalNetplayUrl.value) {
           wakeNetplayServer(false)
         }
@@ -392,6 +404,7 @@ export const useLobbyStore = defineStore('lobby', () => {
     globalNetplayUrl,
     effectiveNetplayUrl,
     adminMultiplayerMode,
+    adminAutoNetplay,
     effectiveMultiplayerMode,
     activeRoomMode,
     netplayWakeState,
@@ -406,6 +419,7 @@ export const useLobbyStore = defineStore('lobby', () => {
     setPlayerName,
     setNetplayServerUrl,
     saveGlobalMultiplayerMode,
+    saveGlobalAutoNetplay,
     saveGlobalNetplayUrl,
     saveGlobalMultiplayerSettings,
     wakeNetplayServer,

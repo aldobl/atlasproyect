@@ -25,6 +25,7 @@ import {
   Eye,
   Play,
   Globe,
+  CheckCircle2,
 } from 'lucide-vue-next'
 import { getCoreForGame, SYSTEMS, WEBGL_SHADERS, AVAILABLE_CORES } from '../../services/coreMapper'
 import { getOfflineRomRecord, formatBytes } from '../../services/offlineRomService'
@@ -62,6 +63,11 @@ const isMuted = ref(false)
 const copiedRoom = ref(false)
 const toastMsg = ref('')
 let toastTimer = null
+
+// Estado en tiempo real de Auto-Netplay (Render)
+// 'idle' | 'working' | 'ready' | 'manual'
+const netplayAutoState = ref('idle')
+const netplayAutoDetail = ref('')
 
 // Estado 2P Directo (cuando Admin elige 'direct')
 const connectedP2Guests = ref([])
@@ -181,8 +187,6 @@ const effectiveControlMode = computed(() => {
 
 const useAtlasShell = computed(() => effectiveControlMode.value === 'atlas')
 
-// Bloquea el menú interno de EmulatorJS en partidas normales/directas.
-// En Netplay (Render) mantiene bloqueados los ajustes peligrosos pero deja habilitado Netplay.
 const allowFullNativeMenu = computed(() => Boolean(library.isAdmin && prefs.value.showNativeMenu))
 const hideNativeEjsMenuCss = computed(() => !allowFullNativeMenu.value && !isNetplay2PSession.value)
 
@@ -233,14 +237,27 @@ const iframeHtml = computed(() => {
   const safeDataPath = JSON.stringify(dataPath.value)
   const safeNetplay = JSON.stringify(isNetplay2PSession.value ? effectiveNetplayUrl.value : '')
   const safeGameId = JSON.stringify(numericGameId.value)
+  const safeRoomCode = JSON.stringify(activeRoom.value?.code || '')
+  const safePlayerName = JSON.stringify((auth.displayName || 'Player').slice(0, 18))
+  const safeIsHost = JSON.stringify(Boolean(lobby.isHostOfActiveRoom))
+  const safeAutoNetplay = JSON.stringify(Boolean(isNetplay2PSession.value && lobby.adminAutoNetplay))
   const hideCss = hideNativeEjsMenuCss.value
   const lockButtons = !allowFullNativeMenu.value
   const allowNetplayButton = isNetplay2PSession.value
   const hideNativePad = effectiveControlMode.value !== 'native'
 
+  // FIX v0.12: En sesiones Netplay 2P NO ocultamos .ejs_settings_parent (EmulatorJS lo usa para mostrar el modal Netplay)
+  // y además aplicamos estilos compactos móviles para que Crear Sala / Unirse nunca se corten ni queden en negro.
   const menuHideCss = hideCss
     ? `.ejs_menu_bar, .ejs_menu_button, .ejs_context_menu, .ejs_settings_parent, .ejs_cheat_parent { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
-    : `.ejs_settings_parent, .ejs_cheat_parent { display: none !important; }`
+    : `.ejs_cheat_parent { display: none !important; }
+       .ejs_popup_box, .ejs_netplay_parent, .ejs_settings_parent {
+         max-width: 96vw !important;
+         max-height: 92vh !important;
+         overflow-y: auto !important;
+         z-index: 9999 !important;
+         box-sizing: border-box !important;
+       }`
   const padHideCss = hideNativePad
     ? `.ejs_virtualGamepad_parent, .ejs_virtualGamepad_button, .ejs_dpad_main, .ejs_virtualGamepad_left, .ejs_virtualGamepad_right { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
     : ''
@@ -262,6 +279,10 @@ const iframeHtml = computed(() => {
     (async function () {
       let romInput = ${safeRom};
       const origName = ${safeFileName};
+      const roomCode = ${safeRoomCode};
+      const playerName = ${safePlayerName};
+      const isHost = ${safeIsHost};
+      const autoNetplayEnabled = ${safeAutoNetplay};
 
       const needsFileWrap =
         origName &&
@@ -283,6 +304,11 @@ const iframeHtml = computed(() => {
       if (${safeNetplay}) {
         window.EJS_netplayServer = ${safeNetplay};
         window.EJS_netplayUrl = ${safeNetplay};
+        window.EJS_netplayICEServers = [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' }
+        ];
       }
       window.EJS_pathtodata = ${safeDataPath};
       window.EJS_language = 'es-ES';
@@ -323,12 +349,232 @@ const iframeHtml = computed(() => {
       }
 
       let gameStartedSent = false;
+      let autoNetplayStarted = false;
+
+      function sleep(ms) {
+        return new Promise((r) => setTimeout(r, ms));
+      }
+
+      function setInputValue(el, val) {
+        if (!el) return;
+        el.focus();
+        el.value = val;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      function isVisible(el) {
+        if (!el) return false;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      }
+
+      function findVisibleButtons(root = document) {
+        return Array.from(root.querySelectorAll('button, [role="button"], .ejs_popup_submit, .ejs_menu_button')).filter(isVisible);
+      }
+
+      function openNetplayPopup() {
+        const emu = window.EJS_emulator;
+        const directBtn = emu?.elements?.buttons?.netplay;
+        if (directBtn && typeof directBtn.click === 'function') {
+          directBtn.click();
+          return true;
+        }
+        const selectors = [
+          '[data-btn="netplay"]',
+          '.ejs_netplay_button',
+          'button[title*="netplay" i]',
+          'button[aria-label*="netplay" i]',
+          '.ejs_menu_button[data-btn="netplay"]'
+        ];
+        for (const sel of selectors) {
+          const el = document.querySelector(sel);
+          if (el) {
+            el.click();
+            return true;
+          }
+        }
+        const allBtns = Array.from(document.querySelectorAll('.ejs_menu_bar button, .ejs_menu_bar .ejs_menu_button'));
+        for (const b of allBtns) {
+          const t = (b.textContent || b.title || b.getAttribute('data-btn') || '').toLowerCase();
+          if (t.includes('netplay') || t.includes('red') || t.includes('multiplayer')) {
+            b.click();
+            return true;
+          }
+        }
+        const visibleBtns = allBtns.filter((b) => getComputedStyle(b).display !== 'none');
+        if (visibleBtns.length === 1) {
+          visibleBtns[0].click();
+          return true;
+        }
+        const bar = document.querySelector('.ejs_menu_bar');
+        if (bar) {
+          bar.classList.remove('ejs_menu_bar_hidden');
+          bar.style.opacity = '1';
+          bar.style.display = 'flex';
+          bar.style.visibility = 'visible';
+        }
+        return false;
+      }
+
+      /**
+       * Automatización inteligente de Netplay (v0.12):
+       * - P1 (Host): abre Netplay, llena nombre + código AT-XXXX y pulsa Crear Sala.
+       * - P2 (Guest): abre Netplay, llena nombre, busca la sala AT-XXXX con reintentos y pulsa Unirse.
+       * - Si algo requiere toque manual (ej: servidor Render despertando), deja el modal visible y avisa.
+       */
+      async function runAutoNetplay() {
+        if (!autoNetplayEnabled || !roomCode || autoNetplayStarted) return;
+        autoNetplayStarted = true;
+
+        window.parent.postMessage({
+          type: 'ejs-netplay-status',
+          state: 'working',
+          detail: isHost ? 'Creando sala ' + roomCode + ' automáticamente...' : 'Buscando sala ' + roomCode + ' en Render...'
+        }, '*');
+
+        await sleep(1100);
+
+        // Intento 1: API interna directa si existe en esta versión de EmulatorJS
+        const emu = window.EJS_emulator;
+        try {
+          if (emu?.netplay && typeof emu.netplay.setName === 'function') {
+            emu.netplay.setName(playerName);
+          }
+        } catch {}
+
+        // Abrir el modal de Netplay para operar con los controles reales de EmulatorJS
+        const opened = openNetplayPopup();
+        if (!opened) {
+          window.parent.postMessage({
+            type: 'ejs-netplay-status',
+            state: 'manual',
+            detail: 'Toca "Conectar 2P" arriba para enlazar.'
+          }, '*');
+          return;
+        }
+
+        await sleep(650);
+
+        // Rellenar nombre del jugador si aparece el campo Name / Nombre
+        const allInputs = Array.from(document.querySelectorAll('input[type="text"], input:not([type])')).filter(isVisible);
+        for (const inp of allInputs) {
+          const hint = ((inp.placeholder || '') + ' ' + (inp.name || '') + ' ' + (inp.id || '')).toLowerCase();
+          if (hint.includes('name') || hint.includes('nombre') || hint.includes('user')) {
+            if (!inp.value || inp.value.toLowerCase().includes('player')) {
+              setInputValue(inp, playerName);
+            }
+          }
+        }
+
+        if (isHost) {
+          // Buscar botón "Create a Room" / "Crear sala" / "Create"
+          const createTabBtn = findVisibleButtons().find((b) => {
+            const t = (b.textContent || '').trim().toLowerCase();
+            return t.includes('create') || t.includes('crear');
+          });
+          if (createTabBtn) {
+            createTabBtn.click();
+            await sleep(500);
+          }
+
+          // Llenar nombre de sala con el código exacto AT-XXXX y máximo 2 jugadores
+          const formInputs = Array.from(document.querySelectorAll('input')).filter(isVisible);
+          let roomFilled = false;
+          for (const inp of formInputs) {
+            const type = (inp.type || 'text').toLowerCase();
+            const hint = ((inp.placeholder || '') + ' ' + (inp.name || '') + ' ' + (inp.previousElementSibling?.textContent || '')).toLowerCase();
+            if (type === 'number' || hint.includes('max') || hint.includes('player') || hint.includes('jugador')) {
+              if (type === 'number') setInputValue(inp, '2');
+              continue;
+            }
+            if (type === 'password' || hint.includes('pass') || hint.includes('contra')) {
+              continue;
+            }
+            if (hint.includes('room') || hint.includes('sala') || !roomFilled) {
+              setInputValue(inp, roomCode);
+              roomFilled = true;
+            }
+          }
+
+          await sleep(300);
+
+          // Pulsar el botón final de confirmación (Create / Crear / Submit)
+          const submitBtn = findVisibleButtons().reverse().find((b) => {
+            const t = (b.textContent || '').trim().toLowerCase();
+            return (t.includes('create') || t.includes('crear') || t.includes('open') || t.includes('abrir')) && !t.includes('close') && !t.includes('cerrar');
+          });
+
+          if (submitBtn && roomFilled) {
+            submitBtn.click();
+            await sleep(700);
+            window.parent.postMessage({
+              type: 'ejs-netplay-status',
+              state: 'ready',
+              detail: 'Sala ' + roomCode + ' creada en Render · Esperando P2'
+            }, '*');
+            return;
+          }
+
+          window.parent.postMessage({
+            type: 'ejs-netplay-status',
+            state: 'manual',
+            detail: 'Confirma "Crear sala" con código ' + roomCode
+          }, '*');
+          return;
+        }
+
+        // INVITADO (P2): buscar la sala AT-XXXX hasta 10 intentos (~12 segundos)
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const candidates = Array.from(document.querySelectorAll('tr, li, div')).filter((el) => {
+            if (!isVisible(el)) return false;
+            const txt = (el.textContent || '').toUpperCase();
+            return txt.includes(roomCode.toUpperCase()) && el.children.length <= 6;
+          });
+
+          for (const row of candidates) {
+            const joinBtn = Array.from(row.querySelectorAll('button, [role="button"]')).find((b) => {
+              const t = (b.textContent || '').trim().toLowerCase();
+              return isVisible(b) && (t.includes('join') || t.includes('unir') || t.includes('entrar') || t === '');
+            });
+            if (joinBtn) {
+              joinBtn.click();
+              await sleep(600);
+              window.parent.postMessage({
+                type: 'ejs-netplay-status',
+                state: 'ready',
+                detail: 'Conectado automáticamente a sala ' + roomCode
+              }, '*');
+              return;
+            }
+          }
+
+          // Si existe botón "Refresh" / "Actualizar", pulsarlo
+          const refreshBtn = findVisibleButtons().find((b) => {
+            const t = (b.textContent || '').trim().toLowerCase();
+            return t.includes('refresh') || t.includes('actualizar') || t.includes('reload');
+          });
+          if (refreshBtn) refreshBtn.click();
+          await sleep(1200);
+        }
+
+        window.parent.postMessage({
+          type: 'ejs-netplay-status',
+          state: 'manual',
+          detail: 'Cuando P1 abra ' + roomCode + ', pulsa Refresh y Join'
+        }, '*');
+      }
 
       function notifyGameStarted() {
         if (gameStartedSent) return;
         gameStartedSent = true;
         clearInterval(bootWatcher);
         window.parent.postMessage({ type: 'ejs-started' }, '*');
+        if (autoNetplayEnabled && roomCode) {
+          runAutoNetplay();
+        }
       }
 
       window.EJS_ready = function () {
@@ -360,55 +606,6 @@ const iframeHtml = computed(() => {
         }
       }, 280);
 
-      function openNetplayPopup() {
-        const emu = window.EJS_emulator;
-        // 1. Intento directo por referencia interna de EmulatorJS
-        const directBtn = emu?.elements?.buttons?.netplay;
-        if (directBtn && typeof directBtn.click === 'function') {
-          directBtn.click();
-          return true;
-        }
-        // 2. Búsqueda por atributos/clases/texto en el DOM
-        const selectors = [
-          '[data-btn="netplay"]',
-          '.ejs_netplay_button',
-          'button[title*="netplay" i]',
-          'button[aria-label*="netplay" i]',
-          '.ejs_menu_button[data-btn="netplay"]'
-        ];
-        for (const sel of selectors) {
-          const el = document.querySelector(sel);
-          if (el) {
-            el.click();
-            return true;
-          }
-        }
-        // 3. Buscar entre botones visibles de la barra interna
-        const allBtns = Array.from(document.querySelectorAll('.ejs_menu_bar button, .ejs_menu_bar .ejs_menu_button'));
-        for (const b of allBtns) {
-          const t = (b.textContent || b.title || b.getAttribute('data-btn') || '').toLowerCase();
-          if (t.includes('netplay') || t.includes('red') || t.includes('multiplayer')) {
-            b.click();
-            return true;
-          }
-        }
-        // 4. Si solo quedó 1 botón en la barra (porque bloqueamos los demás), hacerle clic
-        const visibleBtns = allBtns.filter((b) => getComputedStyle(b).display !== 'none');
-        if (visibleBtns.length === 1) {
-          visibleBtns[0].click();
-          return true;
-        }
-        // 5. Respaldo: forzar visible la barra inferior para que el usuario la vea al instante
-        const bar = document.querySelector('.ejs_menu_bar');
-        if (bar) {
-          bar.classList.remove('ejs_menu_bar_hidden');
-          bar.style.opacity = '1';
-          bar.style.display = 'flex';
-          bar.style.visibility = 'visible';
-        }
-        return false;
-      }
-
       window.addEventListener('message', async (ev) => {
         const emu = window.EJS_emulator;
         if (!ev.data) return;
@@ -424,9 +621,15 @@ const iframeHtml = computed(() => {
           if (!opened) {
             window.parent.postMessage({
               type: 'ejs-toast',
-              text: 'Verifica que el núcleo soporte Netplay (ej: fbneo/snes9x) o toca la barra inferior'
+              text: 'Verifica que el núcleo soporte Netplay (ej: fbneo/snes9x) o espera a que Render responda'
             }, '*');
           }
+          return;
+        }
+
+        if (ev.data.type === 'ejs-retry-autonetplay') {
+          autoNetplayStarted = false;
+          runAutoNetplay();
           return;
         }
 
@@ -487,7 +690,7 @@ const iframeHtml = computed(() => {
 function showToast(text) {
   toastMsg.value = text
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (toastMsg.value = ''), 2800)
+  toastTimer = setTimeout(() => (toastMsg.value = ''), 3200)
 }
 
 function forwardShellInput({ index, pressed }) {
@@ -688,6 +891,10 @@ async function handleIframeMessage(ev) {
       isBooting.value = false
       startHost2PBridgeIfNeeded()
     }, 350)
+  } else if (ev.data.type === 'ejs-netplay-status') {
+    netplayAutoState.value = ev.data.state || 'idle'
+    netplayAutoDetail.value = ev.data.detail || ''
+    if (ev.data.detail) showToast(ev.data.detail)
   } else if (ev.data.type === 'ejs-save-data' && ev.data.state) {
     const res = await library.saveGameQuickState(props.game.id, ev.data.state)
     hasQuickSave.value = true
@@ -849,6 +1056,7 @@ function restartEmulator() {
   isBooting.value = true
   loadStage.value = 'Reiniciando consola...'
   loadPercent.value = 72
+  netplayAutoState.value = 'idle'
   reloadCounter.value++
 }
 
@@ -884,19 +1092,34 @@ const crtLabel = computed(() => {
           <WifiOff class="h-2.5 w-2.5" /> OFFLINE
         </span>
 
-        <!-- BOTÓN 1-TOQUE NETPLAY (Visible en sesiones Render Netplay — imposible perderlo) -->
+        <!-- BOTÓN 1-TOQUE NETPLAY (con estado en vivo de Auto-Netplay) -->
         <button
           v-if="isNetplay2PSession"
           @click="triggerOpenNetplay"
           :disabled="isBooting"
-          class="flex items-center gap-1 rounded-md bg-gradient-to-r from-fuchsia-600 to-cyan-500 px-2 py-0.5 text-[10px] sm:text-[11px] font-black text-white shadow shadow-fuchsia-600/30 hover:opacity-90 disabled:opacity-40 cursor-pointer shrink-0"
-          title="Abrir ventana de conexión Netplay 2P"
+          :class="[
+            'flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] sm:text-[11px] font-black shadow hover:opacity-90 disabled:opacity-40 cursor-pointer shrink-0 transition',
+            netplayAutoState === 'ready'
+              ? 'bg-emerald-500 text-zinc-950 shadow-emerald-500/30'
+              : 'bg-gradient-to-r from-fuchsia-600 to-cyan-500 text-white shadow-fuchsia-600/30',
+          ]"
+          title="Abrir o revisar ventana Netplay 2P"
         >
-          <Globe class="h-3 w-3" />
-          <span>Conectar 2P</span>
+          <Loader2 v-if="netplayAutoState === 'working'" class="h-3 w-3 animate-spin" />
+          <CheckCircle2 v-else-if="netplayAutoState === 'ready'" class="h-3 w-3" />
+          <Globe v-else class="h-3 w-3" />
+          <span>
+            {{
+              netplayAutoState === 'working'
+                ? 'Conectando...'
+                : netplayAutoState === 'ready'
+                  ? '2P Activo'
+                  : 'Conectar 2P'
+            }}
+          </span>
         </button>
 
-        <!-- Código de sala copiable (en ambos modos 2P) -->
+        <!-- Código de sala copiable -->
         <button
           v-if="activeRoom"
           @click="copyRoomCode"
@@ -1055,17 +1278,22 @@ const crtLabel = computed(() => {
       </button>
     </div>
 
-    <!-- Guía compacta de 1 línea en modo Render Netplay (se cierra sola o con X) -->
+    <!-- Barra discreta de estado Auto-Netplay (se cierra con X) -->
     <div
       v-if="isNetplay2PSession && !isBooting && showNetplayTip && !hudCollapsed"
       class="relative z-20 flex items-center justify-between gap-2 border-b border-fuchsia-500/30 bg-fuchsia-950/75 px-3 py-1 text-[11px] text-fuchsia-100"
     >
       <p class="truncate">
-        <strong class="text-cyan-300">Enlazar mandos:</strong>
+        <strong class="text-cyan-300">Netplay ({{ activeRoom.code }}):</strong>
         {{
-          lobby.isHostOfActiveRoom
-            ? `Toca "Conectar 2P" arriba → Create a Room (usa ${activeRoom.code}).`
-            : `Toca "Conectar 2P" arriba → Join a la sala de ${activeRoom.hostName}.`
+          netplayAutoDetail ||
+          (lobby.adminAutoNetplay
+            ? lobby.isHostOfActiveRoom
+              ? 'Enlazando tu sala automáticamente con Render...'
+              : `Buscando la sala ${activeRoom.code} de ${activeRoom.hostName}...`
+            : lobby.isHostOfActiveRoom
+              ? `Toca "Conectar 2P" arriba → Crear sala (${activeRoom.code}).`
+              : `Toca "Conectar 2P" arriba → Unirse a ${activeRoom.code}.`)
         }}
       </p>
       <button @click="showNetplayTip = false" class="text-fuchsia-300 hover:text-white cursor-pointer shrink-0">

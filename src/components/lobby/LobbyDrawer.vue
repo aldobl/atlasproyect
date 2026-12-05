@@ -215,7 +215,7 @@ function daysLeft(expiresAt) {
         </div>
       </div>
 
-      <p class="pt-4 text-[11px] text-zinc-500 font-mono">AtlasProyect v0.11 — 2P Híbrido Control Admin (Render / Directo)</p>
+      <p class="pt-4 text-[11px] text-zinc-500 font-mono">AtlasProyect v0.12 — Auto-Netplay Render + 2P Híbrido</p>
     </aside>
   </div>
 </template>

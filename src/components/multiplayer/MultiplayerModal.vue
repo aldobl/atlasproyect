@@ -353,9 +353,13 @@ async function leaveRoom() {
                 <span>
                   {{
                     isNetplayActive
-                      ? lobby.isHostOfActiveRoom
-                        ? 'Al entrar, toca "Conectar 2P" arriba para abrir tu sala.'
-                        : `Al entrar, toca "Conectar 2P" arriba y únete a ${lobby.activeRoom.hostName}.`
+                      ? lobby.adminAutoNetplay
+                        ? lobby.isHostOfActiveRoom
+                          ? 'Auto-conexión lista: al pulsar Jugar 2P tu sala se crea sola en Render.'
+                          : `Auto-conexión lista: al pulsar Jugar 2P te unirás solo a ${lobby.activeRoom.hostName}.`
+                        : lobby.isHostOfActiveRoom
+                          ? 'Al entrar, toca "Conectar 2P" arriba para abrir tu sala.'
+                          : `Al entrar, toca "Conectar 2P" arriba y únete a ${lobby.activeRoom.hostName}.`
                       : lobby.isHostOfActiveRoom
                         ? 'Eres P1 (Host) · Tu amigo se conectará directo a tu pantalla.'
                         : 'Entra directo como Jugador 2 con tus controles listos.'
