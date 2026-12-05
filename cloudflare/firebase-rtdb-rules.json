@@ -80,6 +80,13 @@
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid"
       }
+    },
+    "feedback": {
+      ".read": "auth != null && auth.token.email === 'TU_CORREO_ADMIN@gmail.com'",
+      ".write": "auth != null && auth.token.email === 'TU_CORREO_ADMIN@gmail.com'",
+      "$itemId": {
+        ".write": "auth != null && (auth.token.email === 'TU_CORREO_ADMIN@gmail.com' || root.child('access/users/' + auth.uid + '/status').val() === 'approved')"
+      }
     }
   }
 }

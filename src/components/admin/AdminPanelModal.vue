@@ -30,6 +30,8 @@ import {
   RefreshCw,
   CheckCircle2,
   Loader2,
+  MessageSquarePlus,
+  Sliders,
 } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { useAuthStore } from '../../stores/authStore'
@@ -44,7 +46,7 @@ const library = useLibraryStore()
 const auth = useAuthStore()
 const lobby = useLobbyStore()
 
-const activeTab = ref('live') // 'live' | 'upload' | 'users' | 'sources' | 'keys'
+const activeTab = ref('live') // 'live' | 'users' | 'feedback' | 'sources' | 'keys' | 'upload'
 const globalNetplayInput = ref(lobby.globalNetplayUrl || '')
 const selectedMpMode = ref(lobby.adminMultiplayerMode || 'netplay')
 const selectedAutoNetplay = ref(lobby.adminAutoNetplay !== false)
@@ -183,6 +185,18 @@ async function handleUploadRom() {
     errorMsg.value = err.message
   } finally {
     uploadingRom.value = false
+  }
+}
+
+
+async function handleUpdateFeatureFlags(patch) {
+  errorMsg.value = ''
+  statusMsg.value = ''
+  try {
+    await lobby.saveFeatureFlags(patch)
+    statusMsg.value = 'Funciones de la plataforma actualizadas para todos los usuarios.'
+  } catch (err) {
+    errorMsg.value = err.message
   }
 }
 
@@ -347,7 +361,7 @@ async function copySourceUrl(url) {
       </div>
 
       <!-- Pestañas -->
-      <div class="grid grid-cols-2 sm:grid-cols-5 gap-1.5 rounded-xl bg-zinc-900 p-1 text-xs">
+      <div class="grid grid-cols-3 sm:grid-cols-6 gap-1 rounded-xl bg-zinc-900 p-1 text-[11px]">
         <button
           @click="activeTab = 'live'"
           :class="['rounded-lg py-2 font-bold transition cursor-pointer flex items-center justify-center gap-1', activeTab === 'live' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
@@ -372,10 +386,23 @@ async function copySourceUrl(url) {
         </button>
 
         <button
+          @click="activeTab = 'feedback'"
+          :class="['rounded-lg py-2 font-bold transition cursor-pointer flex items-center justify-center gap-1', activeTab === 'feedback' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
+        >
+          <MessageSquarePlus class="h-3.5 w-3.5 hidden sm:inline" /> Feedback
+          <span
+            v-if="auth.openFeedbackCount"
+            class="rounded-full bg-cyan-400 px-1.5 text-[10px] font-black text-zinc-950"
+          >
+            {{ auth.openFeedbackCount }}
+          </span>
+        </button>
+
+        <button
           @click="activeTab = 'sources'"
           :class="['rounded-lg py-2 font-bold transition cursor-pointer', activeTab === 'sources' ? 'bg-amber-400 text-zinc-950' : 'text-zinc-400 hover:text-white']"
         >
-          Fuentes ({{ library.allSources.length }})
+          Plataforma
         </button>
 
         <button
@@ -644,6 +671,79 @@ async function copySourceUrl(url) {
         </div>
       </div>
 
+      <!-- TAB FEEDBACK DE JUGADORES -->
+      <div v-if="activeTab === 'feedback'" class="space-y-3">
+        <div class="flex items-center justify-between">
+          <p class="text-xs font-bold uppercase tracking-wider text-cyan-400">
+            Buzón de Feedback ({{ auth.feedbackList.length }})
+          </p>
+          <span class="text-[11px] text-zinc-400">{{ auth.openFeedbackCount }} sin revisar</span>
+        </div>
+
+        <div v-if="!auth.feedbackList.length" class="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-500">
+          Todavía no hay comentarios de jugadores. Cuando alguien envíe una sugerencia o reporte un juego, aparecerá aquí.
+        </div>
+
+        <div v-else class="space-y-2.5">
+          <div
+            v-for="fb in auth.feedbackList"
+            :key="fb.id"
+            :class="[
+              'rounded-xl border p-3.5 space-y-2',
+              fb.status === 'resolved' ? 'border-zinc-800/70 bg-zinc-900/30 opacity-70' : 'border-cyan-500/30 bg-zinc-900/80',
+            ]"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-cyan-300">
+                    {{
+                      fb.category === 'bug'
+                        ? 'Error'
+                        : fb.category === 'performance'
+                          ? 'Rendimiento'
+                          : fb.category === 'request'
+                            ? 'Pedido'
+                            : 'Sugerencia'
+                    }}
+                  </span>
+                  <span class="text-xs font-bold text-white">{{ fb.displayName }}</span>
+                  <span v-if="fb.gameTitle" class="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-amber-300">
+                    {{ fb.gameTitle }}
+                  </span>
+                </div>
+                <p class="text-[10px] text-zinc-500 mt-0.5">
+                  {{ fb.browser || 'Web' }} · {{ fb.deviceLabel || 'Dispositivo' }} {{ fb.isStandalone ? '· App PWA' : '· Pestaña' }}
+                </p>
+              </div>
+
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  @click="auth.setFeedbackStatus(fb.id, fb.status === 'resolved' ? 'open' : 'resolved')"
+                  :class="[
+                    'rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer',
+                    fb.status === 'resolved'
+                      ? 'bg-zinc-800 text-zinc-300'
+                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30',
+                  ]"
+                >
+                  {{ fb.status === 'resolved' ? 'Reabrir' : 'Revisado ✓' }}
+                </button>
+                <button
+                  @click="auth.removeFeedback(fb.id)"
+                  class="rounded-lg bg-zinc-800 p-1 text-zinc-400 hover:text-red-400 cursor-pointer"
+                  title="Eliminar comentario"
+                >
+                  <Trash2 class="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <p class="text-xs text-zinc-200 whitespace-pre-wrap leading-relaxed">{{ fb.message }}</p>
+          </div>
+        </div>
+      </div>
+
       <!-- TAB 2: MULTI-CLOUDFLARE R2 Y JSONS -->
       <div v-if="activeTab === 'sources'" class="space-y-4">
         <form @submit.prevent="handleAddSource" class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
@@ -763,6 +863,57 @@ async function copySourceUrl(url) {
                 <Trash2 class="h-3.5 w-3.5" />
               </button>
             </div>
+          </div>
+        </div>
+
+        <!-- FEATURE FLAGS (CONTROL DE MÓDULOS VISIBLES PARA JUGADORES) -->
+        <div class="rounded-xl border border-cyan-500/35 bg-cyan-500/5 p-4 space-y-3">
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+              <Sliders class="h-4 w-4" /> Funciones Visibles (Modo Rendimiento)
+            </p>
+            <p class="text-[11px] text-zinc-400 mt-0.5">
+              Oculta módulos pesados mientras pules el catálogo 1P. Cuando están apagados no consumen RAM ni Firebase.
+            </p>
+          </div>
+
+          <div class="space-y-2">
+            <div class="rounded-lg border border-zinc-800 bg-zinc-950/80 p-2.5 space-y-1.5">
+              <span class="block text-[11px] font-semibold text-zinc-300">Salas Multijugador 2P</span>
+              <div class="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  @click="handleUpdateFeatureFlags({ mpVisibility: 'off' })"
+                  :class="['rounded-lg py-1.5 text-[11px] font-bold cursor-pointer transition', lobby.multiplayerVisibility === 'off' ? 'bg-zinc-200 text-zinc-950' : 'bg-zinc-900 text-zinc-400 hover:text-white']"
+                >
+                  Oculto
+                </button>
+                <button
+                  type="button"
+                  @click="handleUpdateFeatureFlags({ mpVisibility: 'admin' })"
+                  :class="['rounded-lg py-1.5 text-[11px] font-bold cursor-pointer transition', lobby.multiplayerVisibility === 'admin' ? 'bg-amber-400 text-zinc-950' : 'bg-zinc-900 text-zinc-400 hover:text-white']"
+                >
+                  Solo Admin (Lab)
+                </button>
+                <button
+                  type="button"
+                  @click="handleUpdateFeatureFlags({ mpVisibility: 'all' })"
+                  :class="['rounded-lg py-1.5 text-[11px] font-bold cursor-pointer transition', lobby.multiplayerVisibility === 'all' ? 'bg-emerald-400 text-zinc-950' : 'bg-zinc-900 text-zinc-400 hover:text-white']"
+                >
+                  Todos
+                </button>
+              </div>
+            </div>
+
+            <label class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-2 text-[11px] text-zinc-200 cursor-pointer">
+              <span>Activar Streaming "En Vivo" (desactivado ahorra mucha batería/CPU)</span>
+              <input
+                type="checkbox"
+                :checked="lobby.streamingEnabled"
+                @change="handleUpdateFeatureFlags({ streaming: $event.target.checked })"
+                class="accent-rose-500"
+              />
+            </label>
           </div>
         </div>
 

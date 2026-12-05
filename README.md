@@ -1,13 +1,18 @@
-# AtlasProyect v0.13 — Netplay Desbloqueado, Cierre de Salas Admin/Host, Cambio de Carcasa en Vivo y Caché Automático de ROMs
+# AtlasProyect v0.14 — Fase 1: Rendimiento, Mando Bluetooth, PWA Instalable y Feedback
 
-## Novedades v0.13
-- **Fix definitivo de capa oscura en Netplay (`EmulatorPlayer.vue` + `lobbyStore.js`):**
-  - Se eliminaron todos los overrides de `z-index` sobre `.ejs_popup_box` que tapaban el formulario "Crear una Sala".
-  - Se desactiva temporalmente el oscurecimiento CRT mientras el modal de Netplay está abierto y se añade botón rápido **Reanudar**.
-  - El botón **Probar / Despertar** en Admin ahora valida realmente `/list` en Render y el modo **2P Directo** ya no se revierte ni queda bloqueado por salas viejas.
-- **Cerrar Salas 2P para Host o Administrador (`MultiplayerModal.vue` + `App.vue` + `EmulatorPlayer.vue`):**
-  - Botón rojo de cierre definitivo disponible en la lista de salas, en Mi Sala, en el banner superior y dentro del emulador.
-- **Cambio instantáneo entre Carcasa Atlas ↔ Vista Clásica ↔ Limpia sin reiniciar (`ConsoleShell.vue` + `EmulatorPlayer.vue`):**
-  - Un único `<iframe>` persistente que nunca se desmonta al cambiar el tipo de control ni al rotar el teléfono.
-- **Caché Automático de ROMs en el navegador (`romCacheService.js`):**
-  - Guarda automáticamente hasta 15 ROMs (máx. 150 MB, LRU) en IndexedDB al abrirlas por primera vez para cargar en 0 MB la siguiente sesión, con botón **Vaciar caché** en tu perfil.
+## Novedades v0.14
+- **Detección automática de Mando Bluetooth / USB (`gamepadService.js` + `EmulatorPlayer.vue`):**
+  - Al detectar un mando externo, oculta automáticamente los controles táctiles y centra la pantalla sin distracciones.
+  - Botón simple de 1 toque (**Mostrar mando / Ocultar mando**) en la barra superior y en el menú flotante para alternar controles sin reiniciar el juego.
+  - Activa **Screen Wake Lock** para que la pantalla no se apague jugando con mando Bluetooth.
+- **Feature Flags de Admin (`Admin → Plataforma`):**
+  - **Streaming En Vivo** desactivado por defecto para ahorrar batería y CPU.
+  - **Salas 2P** en modo **Solo Admin (Lab)** por defecto: los jugadores ven una plataforma limpia y rápida, mientras tú pruebas el 2P en privado hasta habilitarlo para todos.
+- **Rendimiento y Modo App (PWA):**
+  - Service Worker v0.14 con caché permanente de núcleos WebAssembly (`.wasm`) + caché automático de ROMs en IndexedDB.
+  - Íconos PWA (`icon-192.png`, `icon-512.png`), botón **Instalar App** y recomendaciones inteligentes según navegador y dispositivo.
+  - Reducción de efectos GPU (`backdrop-blur`) durante el juego y modo ligero automático en equipos de gama básica.
+- **Logo listo para reemplazar (`BrandLogo.vue`):**
+  - Soporta `public/logo.png` en toda la app (Navbar, Splash, Acceso) con respaldo automático a `public/logo.svg`.
+- **Buzón de Feedback (`FeedbackModal.vue` + pestaña Feedback en Admin):**
+  - Los jugadores pueden reportar fallos, pedir juegos o comentar rendimiento (adjuntando datos del equipo automáticamente).

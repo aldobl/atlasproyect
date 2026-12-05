@@ -1024,3 +1024,72 @@ export async function sendStreamChatMessageInCloud(hostUid, user, text) {
     sentAt: Date.now(),
   })
 }
+
+
+// ---------- BUZÓN DE FEEDBACK Y REPORTES DE JUGADORES ----------
+export async function submitFeedbackInCloud({ user, category = 'suggestion', message = '', game = null, device = null }) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !user?.uid) throw new Error('Inicia sesión para enviar comentarios.')
+  const cleanMsg = String(message || '').trim().slice(0, 600)
+  if (!cleanMsg) throw new Error('Escribe un mensaje antes de enviar.')
+
+  const itemRef = push(dbRef(db, 'feedback'))
+  const payload = {
+    id: itemRef.key,
+    uid: user.uid,
+    displayName: user.displayName || 'Jugador',
+    email: user.email || '',
+    category,
+    message: cleanMsg,
+    gameId: game?.id || '',
+    gameTitle: game?.title || '',
+    gameSystem: game?.system || '',
+    deviceLabel: device?.label || '',
+    browser: device?.browser || '',
+    isStandalone: Boolean(device?.isStandalone),
+    status: 'open', // 'open' | 'resolved'
+    createdAt: Date.now(),
+  }
+  await set(itemRef, payload)
+  return payload
+}
+
+export function subscribeFeedback(callback) {
+  const { ready, db } = ensureFirebase()
+  if (!ready) {
+    callback([])
+    return () => {}
+  }
+  return onValue(
+    dbRef(db, 'feedback'),
+    (snap) => {
+      const val = snap.val()
+      const list = val
+        ? Object.entries(val)
+            .map(([id, item]) => ({ id, ...(item || {}) }))
+            .filter((x) => x.message)
+        : []
+      list.sort((a, b) => {
+        if ((a.status === 'open') !== (b.status === 'open')) return a.status === 'open' ? -1 : 1
+        return (b.createdAt || 0) - (a.createdAt || 0)
+      })
+      callback(list)
+    },
+    () => callback([])
+  )
+}
+
+export async function updateFeedbackStatusInCloud(id, status) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !id) return
+  await update(dbRef(db, `feedback/${id}`), {
+    status,
+    updatedAt: Date.now(),
+  })
+}
+
+export async function deleteFeedbackInCloud(id) {
+  const { ready, db } = ensureFirebase()
+  if (!ready || !id) return
+  await remove(dbRef(db, `feedback/${id}`))
+}

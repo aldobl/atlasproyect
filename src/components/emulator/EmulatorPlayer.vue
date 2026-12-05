@@ -28,10 +28,13 @@ import {
   CheckCircle2,
   Trash2,
   HardDrive,
+  Bluetooth,
+  EyeOff,
 } from 'lucide-vue-next'
 import { getCoreForGame, SYSTEMS, WEBGL_SHADERS, AVAILABLE_CORES } from '../../services/coreMapper'
 import { getOfflineRomRecord, formatBytes } from '../../services/offlineRomService'
 import { getCachedRom, putCachedRom } from '../../services/romCacheService'
+import { watchGamepads } from '../../services/gamepadService'
 import { createHostBroadcaster } from '../../services/streamService'
 import { createRemotePlayHost } from '../../services/remotePlayService'
 import { subscribeStreamChat } from '../../services/firebaseService'
@@ -60,6 +63,15 @@ const showSettings = ref(false)
 const showChat = ref(false)
 const hudCollapsed = ref(false)
 const showNetplayTip = ref(true)
+
+// Detección de Mando Bluetooth / USB (oculta controles táctiles automáticamente para centrar pantalla)
+const connectedGamepads = ref([])
+const hasBluetoothGamepad = computed(() => connectedGamepads.value.length > 0)
+const activeGamepadName = computed(() => connectedGamepads.value[0]?.name || 'Mando externo')
+// null = automático (oculta si hay mando Bluetooth); true = forzar mando en pantalla; false = forzar oculto
+const touchControlsOverride = ref(null)
+let unwatchGamepads = null
+let wakeLockSentinel = null
 const netplayModalOpen = ref(false)
 const reloadCounter = ref(0)
 const hasQuickSave = ref(false)
@@ -185,7 +197,28 @@ const effectiveControlMode = computed(() => {
   return library.deviceProfile.isTouch ? 'atlas' : 'clean'
 })
 
-const useAtlasShell = computed(() => effectiveControlMode.value === 'atlas')
+// Muestra la carcasa táctil salvo que haya un mando Bluetooth conectado (y el usuario no haya tocado "Mostrar mando")
+const showTouchShellControls = computed(() => {
+  if (touchControlsOverride.value === true) return true
+  if (touchControlsOverride.value === false) return false
+  if (hasBluetoothGamepad.value) return false
+  return effectiveControlMode.value === 'atlas'
+})
+
+const useAtlasShell = computed(() => showTouchShellControls.value)
+
+function toggleTouchControlsOverlay() {
+  const nextShow = !showTouchShellControls.value
+  touchControlsOverride.value = nextShow
+  // Si el usuario estaba en modo 'native' (EJS), sincroniza también su visibilidad
+  if (effectiveControlMode.value === 'native') {
+    iframeRef.value?.contentWindow?.postMessage(
+      { type: 'ejs-set-native-pad', visible: nextShow },
+      '*'
+    )
+  }
+  showToast(nextShow ? 'Mando en pantalla visible' : 'Mando oculto · Pantalla centrada')
+}
 
 // Capturamos el modo de gamepad inicial solo al montar el iframe; cambios posteriores se aplican por postMessage SIN recargar
 const initialHideNativePad = ref(effectiveControlMode.value !== 'native')
@@ -997,6 +1030,30 @@ async function downloadRomBlobWithProgress(url) {
 
 onMounted(async () => {
   window.addEventListener('message', handleIframeMessage)
+
+  // Vigilar mandos Bluetooth / USB en tiempo real
+  unwatchGamepads = watchGamepads((pads) => {
+    const prevCount = connectedGamepads.value.length
+    connectedGamepads.value = pads
+    if (pads.length > 0 && prevCount === 0) {
+      touchControlsOverride.value = null
+      iframeRef.value?.contentWindow?.postMessage({ type: 'ejs-set-native-pad', visible: false }, '*')
+      showToast(`Mando conectado (${pads[0].name}) · Controles ocultos`)
+    } else if (pads.length === 0 && prevCount > 0) {
+      touchControlsOverride.value = null
+      if (effectiveControlMode.value === 'native') {
+        iframeRef.value?.contentWindow?.postMessage({ type: 'ejs-set-native-pad', visible: true }, '*')
+      }
+      showToast('Mando desconectado · Controles táctiles restaurados')
+    }
+  })
+
+  // Mantener pantalla encendida (ideal al jugar con mando Bluetooth sin tocar la pantalla)
+  try {
+    if ('wakeLock' in navigator && typeof navigator.wakeLock.request === 'function') {
+      wakeLockSentinel = await navigator.wakeLock.request('screen')
+    }
+  } catch {}
   skipTimer = setTimeout(() => {
     showSkipBootBtn.value = true
   }, 11000)
@@ -1101,6 +1158,11 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  if (unwatchGamepads) unwatchGamepads()
+  if (wakeLockSentinel) {
+    wakeLockSentinel.release?.().catch(() => {})
+    wakeLockSentinel = null
+  }
   flushPlaytime()
   stopBroadcast()
   stopHost2PBridge()
@@ -1129,6 +1191,7 @@ function cycleCrtOverlay() {
 
 // FIX v0.13: Cambio en vivo entre Carcasa / Clásica (EJS) / Limpia SIN reiniciar ni perder la partida
 function setControlMode(mode) {
+  touchControlsOverride.value = mode === 'atlas' ? true : mode === 'clean' ? false : null
   library.updateEmuPrefs({ controlMode: mode })
   initialHideNativePad.value = mode !== 'native'
   iframeRef.value?.contentWindow?.postMessage(
@@ -1279,9 +1342,29 @@ const crtLabel = computed(() => {
       </div>
 
       <div class="flex items-center gap-1 shrink-0">
-        <!-- Botón Transmitir En Vivo -->
+        <!-- Indicador Mando Bluetooth + Botón 1-toque Mostrar/Ocultar controles en pantalla -->
         <button
-          v-if="auth.canAccessCloudCatalog"
+          v-if="hasBluetoothGamepad || library.deviceProfile.isTouch"
+          @click="toggleTouchControlsOverlay"
+          :class="[
+            'flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold transition cursor-pointer shrink-0',
+            hasBluetoothGamepad && !showTouchShellControls
+              ? 'border-sky-400/60 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-cyan-300',
+          ]"
+          :title="hasBluetoothGamepad ? `${activeGamepadName} conectado — Toca para mostrar u ocultar mando táctil` : 'Mostrar u ocultar mando en pantalla'"
+        >
+          <Bluetooth v-if="hasBluetoothGamepad" class="w-3.5 h-3.5 text-sky-400" />
+          <EyeOff v-else-if="showTouchShellControls" class="w-3.5 h-3.5" />
+          <Gamepad2 v-else class="w-3.5 h-3.5 text-cyan-400" />
+          <span class="hidden sm:inline">
+            {{ showTouchShellControls ? 'Ocultar mando' : 'Mostrar mando' }}
+          </span>
+        </button>
+
+        <!-- Botón Transmitir En Vivo (solo si Admin habilitó Streaming) -->
+        <button
+          v-if="lobby.canUseStreaming"
           @click="toggleLiveBroadcast"
           :disabled="togglingLive || isBooting"
           :class="[
@@ -1299,9 +1382,9 @@ const crtLabel = computed(() => {
           </span>
         </button>
 
-        <!-- Botón Chat En Partida -->
+        <!-- Botón Chat En Partida (solo cuando 2P o Streaming está habilitado) -->
         <button
-          v-if="auth.canAccessCloudCatalog"
+          v-if="lobby.canSeeMultiplayer || lobby.canUseStreaming"
           @click="toggleChatPanel"
           :class="[
             'relative flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold cursor-pointer transition',
@@ -1402,9 +1485,17 @@ const crtLabel = computed(() => {
     >
       <button
         @click="hudCollapsed = false"
-        class="flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/65 px-3 py-0.5 text-[10px] font-bold text-zinc-300 backdrop-blur-md hover:bg-zinc-900/90 hover:text-cyan-300 transition cursor-pointer"
+        class="flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/85 px-3 py-0.5 text-[10px] font-bold text-zinc-300 hover:bg-zinc-900 hover:text-cyan-300 transition cursor-pointer"
       >
         <ChevronDown class="h-3 w-3" /> Menú
+      </button>
+      <button
+        v-if="!showTouchShellControls && (hasBluetoothGamepad || library.deviceProfile.isTouch)"
+        @click="toggleTouchControlsOverlay"
+        class="flex items-center gap-1 rounded-full border border-sky-400/40 bg-zinc-950/85 px-2.5 py-0.5 text-[10px] font-bold text-sky-300 hover:bg-zinc-900 transition cursor-pointer"
+        title="Volver a mostrar el mando en pantalla"
+      >
+        <Gamepad2 class="h-3 w-3" /> Mando
       </button>
       <button
         v-if="auth.canAccessCloudCatalog && unreadChatCount"
@@ -1562,7 +1653,7 @@ const crtLabel = computed(() => {
       <!-- PANEL FLOTANTE DE CHAT DENTRO DEL JUEGO -->
       <aside
         v-if="showChat"
-        class="absolute top-2 right-2 bottom-2 z-30 flex w-80 max-w-[92vw] flex-col rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3.5 backdrop-blur-xl shadow-2xl"
+        class="absolute top-2 right-2 bottom-2 z-30 flex w-80 max-w-[92vw] flex-col rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3.5 bg-zinc-950/98 shadow-2xl"
       >
         <div class="flex items-center justify-between border-b border-zinc-800 pb-2 mb-2.5 shrink-0">
           <h3 class="text-xs font-bold text-white flex items-center gap-1.5">
@@ -1584,7 +1675,7 @@ const crtLabel = computed(() => {
       <!-- PANEL DE AJUSTES DE CONSOLA -->
       <aside
         v-if="showSettings"
-        class="absolute top-2 right-2 bottom-2 z-30 w-80 max-w-[92vw] overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950/95 p-4 backdrop-blur-xl shadow-2xl space-y-4"
+        class="absolute top-2 right-2 bottom-2 z-30 w-80 max-w-[92vw] overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950/95 p-4 bg-zinc-950/98 shadow-2xl space-y-4"
       >
         <div class="flex items-center justify-between border-b border-zinc-800 pb-2">
           <h3 class="text-sm font-bold text-white flex items-center gap-2">
@@ -1681,7 +1772,7 @@ const crtLabel = computed(() => {
         </div>
 
         <div class="space-y-2">
-          <label class="text-xs font-bold uppercase tracking-wider text-zinc-400">Filtro CRT y Proporción</label>
+          <label class="text-xs font-bold uppercase tracking-wider text-zinc-400">Filtro Retro y Pantalla</label>
           <div class="grid grid-cols-3 gap-1.5">
             <button
               v-for="opt in [
@@ -1714,7 +1805,7 @@ const crtLabel = computed(() => {
 
         <div class="space-y-2">
           <label class="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1">
-            <Sparkles class="h-3.5 w-3.5 text-amber-400" /> Shader WebGL
+            <Sparkles class="h-3.5 w-3.5 text-amber-400" /> Estilo Visual
           </label>
           <div class="space-y-1.5">
             <button

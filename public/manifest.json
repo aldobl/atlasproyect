@@ -1,10 +1,25 @@
 {
-  "name": "AtlasProyect — Cloud Arcade",
+  "name": "AtlasProyect — Salón Arcade",
   "short_name": "AtlasProyect",
-  "description": "Salón arcade privado con caché automático de ROMs, cambio de carcasa en vivo, Netplay corregido y cierre de salas Admin/Host.",
+  "description": "Salón arcade optimizado con caché instantáneo, soporte para mando Bluetooth, guardado en la nube y modo app.",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#09090b",
   "theme_color": "#09090b",
-  "orientation": "any"
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }

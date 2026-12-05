@@ -90,6 +90,10 @@ export const useLibraryStore = defineStore('library', () => {
 
   // Hardware & red
   const deviceProfile = ref(detectDeviceProfile())
+  // Si el usuario nunca tocó CRT y su equipo es Nivel 1, arrancamos en 'off' para ahorrar GPU
+  if (!localStorage.getItem(STORAGE_EMU_PREFS) && deviceProfile.value.tier === 1) {
+    emuPrefs.value.crtOverlay = 'off'
+  }
   const isOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine : true)
 
   // Bóveda Offline (máx 3 ROMs) y sincronización Firebase

@@ -4,6 +4,35 @@ export function detectDeviceProfile() {
   const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0
   const supportsThreads = typeof SharedArrayBuffer !== 'undefined'
 
+  const ua = navigator.userAgent || ''
+  let browser = 'Navegador web'
+  let isChromium = false
+  let isFirefox = false
+  let isSafari = false
+
+  if (/firefox|fxios/i.test(ua)) {
+    browser = 'Firefox'
+    isFirefox = true
+  } else if (/edg/i.test(ua)) {
+    browser = 'Edge'
+    isChromium = true
+  } else if (/opr|opera/i.test(ua)) {
+    browser = 'Opera'
+    isChromium = true
+  } else if (/chrome|crios|chromium/i.test(ua)) {
+    browser = navigator.brave ? 'Brave' : 'Chrome'
+    isChromium = true
+  } else if (/safari/i.test(ua)) {
+    browser = 'Safari'
+    isSafari = true
+  }
+
+  const isStandalone =
+    (typeof window !== 'undefined' &&
+      (window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        window.navigator?.standalone === true)) ||
+    false
+
   let gpu = 'WebGL estándar'
   try {
     const canvas = document.createElement('canvas')
@@ -30,9 +59,32 @@ export function detectDeviceProfile() {
       ? 'Potente (Nivel 3)'
       : tier === 2
         ? 'Intermedio (Nivel 2)'
-        : 'Básico (Nivel 1)'
+        : 'Ligero (Nivel 1)'
 
-  return { cores, ramGb, isTouch, supportsThreads, gpu, tier, label }
+  let perfTip = ''
+  if (isTouch && isFirefox) {
+    perfTip = 'Para máxima fluidez en juegos exigentes, Chrome o Brave instalados como App suelen rendir mejor en Android.'
+  } else if (isTouch && !isStandalone) {
+    perfTip = 'Instala AtlasProyect como App para ganar pantalla completa y evitar que las pestañas abiertas consuman memoria.'
+  } else if (tier === 1) {
+    perfTip = 'Modo Ligero recomendado: cierra apps pesadas en segundo plano para mantener 60 FPS estables.'
+  }
+
+  return {
+    cores,
+    ramGb,
+    isTouch,
+    supportsThreads,
+    gpu,
+    tier,
+    label,
+    browser,
+    isChromium,
+    isFirefox,
+    isSafari,
+    isStandalone,
+    perfTip,
+  }
 }
 
 export function evaluateGameCompatibility(game, device) {

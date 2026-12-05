@@ -5,7 +5,9 @@ import { useLibraryStore } from './stores/libraryStore'
 import { useAuthStore } from './stores/authStore'
 import { useLobbyStore } from './stores/lobbyStore'
 import { useStreamStore } from './stores/streamStore'
+import { usePwaStore } from './stores/pwaStore'
 import Navbar from './components/layout/Navbar.vue'
+import BrandLogo from './components/layout/BrandLogo.vue'
 import HeroBanner from './components/catalog/HeroBanner.vue'
 import GameCarousel from './components/catalog/GameCarousel.vue'
 import GameDetailModal from './components/catalog/GameDetailModal.vue'
@@ -19,12 +21,14 @@ import MultiplayerModal from './components/multiplayer/MultiplayerModal.vue'
 import RemotePlayer2View from './components/multiplayer/RemotePlayer2View.vue'
 import RankingModal from './components/ranking/RankingModal.vue'
 import SpectatorModal from './components/streaming/SpectatorModal.vue'
+import FeedbackModal from './components/feedback/FeedbackModal.vue'
 import EmulatorPlayer from './components/emulator/EmulatorPlayer.vue'
 
 const library = useLibraryStore()
 const auth = useAuthStore()
 const lobby = useLobbyStore()
 const streamStore = useStreamStore()
+const pwa = usePwaStore()
 
 const showImport = ref(false)
 const showLobby = ref(false)
@@ -32,7 +36,14 @@ const showAdmin = ref(false)
 const showAuth = ref(false)
 const showMultiplayer = ref(false)
 const showRanking = ref(false)
+const showFeedback = ref(false)
+const feedbackGame = ref(null)
 const crtMode = ref(false)
+
+function openFeedback(game = null) {
+  feedbackGame.value = game
+  showFeedback.value = true
+}
 
 function resumeMyActiveRoom() {
   const room = lobby.activeRoom
@@ -51,15 +62,16 @@ function resumeMyActiveRoom() {
 }
 
 watch(
-  () => [auth.canAccessCloudCatalog, lobby.pendingJoinCode],
-  ([canAccess, code]) => {
-    if (canAccess && code) {
+  () => [lobby.canSeeMultiplayer, lobby.pendingJoinCode],
+  ([canSee, code]) => {
+    if (canSee && code) {
       showMultiplayer.value = true
     }
   }
 )
 
 onMounted(() => {
+  pwa.initPwa()
   library.initLibrary()
 })
 </script>
@@ -68,21 +80,19 @@ onMounted(() => {
   <div class="min-h-screen bg-zinc-950 text-zinc-100 relative">
     <div v-if="crtMode" class="crt-scanlines-light pointer-events-none fixed inset-0 z-30 opacity-50"></div>
 
-    <!-- Splash de restauración de sesión -->
+    <!-- Splash limpio con Logo -->
     <div
       v-if="!auth.initialized"
       class="flex min-h-screen flex-col items-center justify-center gap-5 px-6 text-center"
     >
-      <div class="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 via-orange-500 to-fuchsia-600 shadow-2xl shadow-orange-500/25 font-black text-zinc-950 text-3xl">
-        A
-      </div>
+      <BrandLogo size-class="h-20 w-20" rounded-class="rounded-2xl" />
       <div class="space-y-1.5">
         <p class="text-lg font-black tracking-widest uppercase text-white">
           ATLAS<span class="text-cyan-400">PROYECT</span>
         </p>
         <p class="flex items-center justify-center gap-2 text-xs text-zinc-400">
           <Loader2 class="h-4 w-4 text-cyan-400 animate-spin" />
-          Restaurando tu sesión...
+          Iniciando tu salón...
         </p>
       </div>
     </div>
@@ -97,21 +107,22 @@ onMounted(() => {
         @open-auth="showAuth = true"
         @open-multiplayer="showMultiplayer = true"
         @open-ranking="showRanking = true"
+        @open-feedback="openFeedback(null)"
       />
 
       <main class="mx-auto max-w-7xl px-4 pb-20 pt-5 space-y-8">
-        <!-- Indicador de sincronización de bóvedas -->
+        <!-- Indicador de sincronización de catálogo -->
         <div
           v-if="auth.canAccessCloudCatalog && library.loading"
           class="flex items-center justify-center gap-2 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-xs font-semibold text-cyan-200"
         >
           <Loader2 class="h-4 w-4 text-cyan-400 animate-spin" />
-          Sincronizando tus bóvedas de juegos...
+          Cargando catálogo de juegos...
         </div>
 
-        <!-- Banner de RECONEXIÓN si el usuario tiene su propia Sala 2P abierta tras recargar -->
+        <!-- Banner de RECONEXIÓN Sala 2P (solo si 2P está activo para el usuario) -->
         <div
-          v-if="auth.canAccessCloudCatalog && lobby.activeRoom && !library.activeGame && !lobby.remoteP2Active"
+          v-if="lobby.canSeeMultiplayer && lobby.activeRoom && !library.activeGame && !lobby.remoteP2Active"
           class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-500/50 bg-gradient-to-r from-emerald-500/15 via-zinc-900 to-cyan-500/15 px-4 py-3"
         >
           <div class="flex items-center gap-2.5 min-w-0">
@@ -145,9 +156,9 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- Banner de Transmisiones EN VIVO -->
+        <!-- Banner de Transmisiones EN VIVO (solo si Admin activó Streaming) -->
         <div
-          v-if="auth.canAccessCloudCatalog && streamStore.otherLiveStreams.length"
+          v-if="lobby.canUseStreaming && streamStore.otherLiveStreams.length"
           @click="streamStore.openSpectator(streamStore.otherLiveStreams[0].hostUid)"
           class="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/50 bg-gradient-to-r from-rose-600/20 via-zinc-900 to-amber-500/10 px-4 py-3 cursor-pointer hover:border-rose-400 transition"
         >
@@ -165,9 +176,9 @@ onMounted(() => {
           </span>
         </div>
 
-        <!-- Banner de otras Salas 2P abiertas -->
+        <!-- Banner de otras Salas 2P abiertas (solo si 2P está activo) -->
         <div
-          v-if="auth.canAccessCloudCatalog && lobby.rooms.filter(r => r.id !== lobby.activeRoomId).length"
+          v-if="lobby.canSeeMultiplayer && lobby.rooms.filter(r => r.id !== lobby.activeRoomId).length"
           @click="showMultiplayer = true"
           class="flex items-center justify-between gap-3 rounded-2xl border border-fuchsia-500/40 bg-gradient-to-r from-fuchsia-500/15 via-zinc-900 to-cyan-500/15 px-4 py-3 cursor-pointer hover:border-fuchsia-400 transition"
         >
@@ -213,7 +224,7 @@ onMounted(() => {
 
         <GameCarousel
           v-if="auth.canAccessCloudCatalog && library.offlineGames.length"
-          title="Listos sin Internet (Bóveda Offline)"
+          title="Listos sin Internet"
           :games="library.offlineGames"
           accent-class="bg-emerald-400"
           @play="library.launchGame"
@@ -254,15 +265,28 @@ onMounted(() => {
         />
       </main>
 
-      <LobbyDrawer v-if="showLobby" @close="showLobby = false" @open-auth="showAuth = true" />
+      <LobbyDrawer
+        v-if="showLobby"
+        @close="showLobby = false"
+        @open-auth="showAuth = true"
+        @open-feedback="openFeedback(null)"
+      />
       <ImportModal v-if="showImport" @close="showImport = false" @open-admin="showAdmin = true" />
       <AdminPanelModal v-if="showAdmin && auth.isAdmin" @close="showAdmin = false" />
       <AuthModal v-if="showAuth" @close="showAuth = false" />
-      <MultiplayerModal v-if="showMultiplayer && auth.canAccessCloudCatalog" @close="showMultiplayer = false" />
+      <MultiplayerModal
+        v-if="showMultiplayer && (lobby.canSeeMultiplayer || lobby.canUseStreaming)"
+        @close="showMultiplayer = false"
+      />
       <RankingModal v-if="showRanking && auth.canAccessCloudCatalog" @close="showRanking = false" />
+      <FeedbackModal
+        v-if="showFeedback && auth.canAccessCloudCatalog"
+        :game="feedbackGame"
+        @close="showFeedback = false"
+      />
 
       <SpectatorModal
-        v-if="streamStore.watchingStream"
+        v-if="lobby.canUseStreaming && streamStore.watchingStream"
         :stream="streamStore.watchingStream"
         @close="streamStore.closeSpectator"
       />
@@ -274,6 +298,7 @@ onMounted(() => {
         @play="library.launchGame"
         @edit="library.openEdit"
         @open-multiplayer="showMultiplayer = true"
+        @open-feedback="openFeedback"
       />
 
       <GameEditModal
@@ -282,16 +307,14 @@ onMounted(() => {
         @close="library.closeEdit"
       />
 
-      <!-- Consola Jugador 1 (Local o Host 2P) -->
       <EmulatorPlayer
         v-if="library.activeGame"
         :game="library.activeGame"
         @close="library.closeGame"
       />
 
-      <!-- Consola Remota Jugador 2 (1-clic sin descargar ROM ni configurar Netplay) -->
       <RemotePlayer2View
-        v-else-if="lobby.remoteP2Active && lobby.activeRoom"
+        v-else-if="lobby.canSeeMultiplayer && lobby.remoteP2Active && lobby.activeRoom"
         :room="lobby.activeRoom"
         @close="lobby.exitRemoteP2Play"
       />

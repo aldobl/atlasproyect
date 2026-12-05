@@ -66,7 +66,7 @@ const auth = useAuthStore()
             @click="emit('detail', game)"
             class="flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900/80 px-4 py-3 text-sm font-semibold text-white hover:bg-zinc-800 transition cursor-pointer"
           >
-            <Info class="h-4 w-4 text-cyan-400" /> Detalles y Offline
+            <Info class="h-4 w-4 text-cyan-400" /> Detalles
           </button>
 
           <button
@@ -94,10 +94,10 @@ const auth = useAuthStore()
 
     <div v-else class="relative z-10 max-w-2xl space-y-4">
       <span class="inline-block rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-xs font-bold text-amber-300 uppercase tracking-widest">
-        AtlasProyect v0.13
+        AtlasProyect v0.14
       </span>
       <h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white">
-        {{ library.isOnline ? 'Tu Salón Arcade Multi-Nube' : 'Sin conexión a internet' }}
+        {{ library.isOnline ? 'Tu Salón Arcade' : 'Sin conexión a internet' }}
       </h1>
       <p class="text-sm sm:text-base text-zinc-400">
         {{

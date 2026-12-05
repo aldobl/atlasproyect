@@ -14,6 +14,7 @@ import {
   Trash2,
   Server,
   Users,
+  MessageSquarePlus,
 } from 'lucide-vue-next'
 import { useLibraryStore } from '../../stores/libraryStore'
 import { SYSTEMS, getCoreForGame, isMultiplayerCompatible } from '../../services/coreMapper'
@@ -23,11 +24,11 @@ import { formatBytes } from '../../services/offlineRomService'
 const props = defineProps({
   game: { type: Object, required: true },
 })
-const emit = defineEmits(['close', 'play', 'edit', 'open-multiplayer'])
+const emit = defineEmits(['close', 'play', 'edit', 'open-multiplayer', 'open-feedback'])
 
 const library = useLibraryStore()
 const lobby = useLobbyStore()
-const canMultiplayer = computed(() => isMultiplayerCompatible(props.game))
+const canMultiplayer = computed(() => lobby.canSeeMultiplayer && isMultiplayerCompatible(props.game))
 const offlineError = ref('')
 
 const sysMeta = computed(() => SYSTEMS[props.game.system] || SYSTEMS.arcade)
@@ -116,10 +117,10 @@ async function toggleOffline() {
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5 text-xs text-zinc-400">
-          <span class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1">
+          <span v-if="library.isAdmin" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1">
             <Cpu class="h-3.5 w-3.5 text-cyan-400" /> {{ activeCore }}
           </span>
-          <span v-if="game.sourceName" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1">
+          <span v-if="library.isAdmin && game.sourceName" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1">
             <Server class="h-3.5 w-3.5 text-emerald-400" /> {{ game.sourceName }}
           </span>
           <span v-if="game.sizeBytes" class="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1 font-mono">
@@ -191,6 +192,13 @@ async function toggleOffline() {
           >
             <Heart :class="['h-4 w-4', fav ? 'fill-current' : '']" />
             {{ fav ? 'En Mi Lista' : 'Mi Lista' }}
+          </button>
+
+          <button
+            @click="emit('close'); emit('open-feedback', game)"
+            class="flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-xs sm:text-sm font-semibold text-zinc-300 hover:border-cyan-400/50 hover:text-cyan-300 transition cursor-pointer"
+          >
+            <MessageSquarePlus class="h-4 w-4" /> Reportar / Sugerir
           </button>
 
           <button

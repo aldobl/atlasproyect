@@ -1,10 +1,12 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { subscribeLiveStreams, sendStreamChatMessageInCloud } from '../services/firebaseService'
 import { useAuthStore } from './authStore'
+import { useLobbyStore } from './lobbyStore'
 
 export const useStreamStore = defineStore('stream', () => {
   const auth = useAuthStore()
+  const lobby = useLobbyStore()
 
   const liveStreams = ref([])
   const watchingHostUid = ref(null)
@@ -12,6 +14,7 @@ export const useStreamStore = defineStore('stream', () => {
   const myViewerCount = ref(0)
 
   let unsubStreams = null
+  let watcherInitialized = false
 
   const watchingStream = computed(
     () => liveStreams.value.find((s) => s.hostUid === watchingHostUid.value) || null
@@ -21,13 +24,29 @@ export const useStreamStore = defineStore('stream', () => {
     () => liveStreams.value.filter((s) => s.hostUid !== auth.uid)
   )
 
-  function startStreamWatcher() {
-    if (!auth.canAccessCloudCatalog) return
+  function syncSubscription() {
+    if (!lobby.canUseStreaming) {
+      if (unsubStreams) {
+        unsubStreams()
+        unsubStreams = null
+      }
+      liveStreams.value = []
+      watchingHostUid.value = null
+      return
+    }
     if (!unsubStreams) {
       unsubStreams = subscribeLiveStreams((list) => {
         liveStreams.value = list
       })
     }
+  }
+
+  function startStreamWatcher() {
+    if (!watcherInitialized) {
+      watcherInitialized = true
+      watch(() => lobby.canUseStreaming, () => syncSubscription())
+    }
+    syncSubscription()
   }
 
   function stopStreamWatcher() {
@@ -42,6 +61,7 @@ export const useStreamStore = defineStore('stream', () => {
   }
 
   function openSpectator(hostUid) {
+    if (!lobby.canUseStreaming) return
     watchingHostUid.value = hostUid
   }
 

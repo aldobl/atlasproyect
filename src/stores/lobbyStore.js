@@ -19,6 +19,8 @@ import { useAuthStore } from './authStore'
 const STORAGE_ACTIVE_ROOM = 'atlas_active_room_v1'
 const STORAGE_MP_MODE = 'atlas_admin_mp_mode_v1'
 const STORAGE_AUTO_NETPLAY = 'atlas_admin_auto_netplay_v1'
+const STORAGE_MP_VIS = 'atlas_admin_mp_vis_v1'
+const STORAGE_STREAM_ENABLED = 'atlas_admin_stream_v1'
 
 export const useLobbyStore = defineStore('lobby', () => {
   const auth = useAuthStore()
@@ -31,6 +33,10 @@ export const useLobbyStore = defineStore('lobby', () => {
   const storedMode = localStorage.getItem(STORAGE_MP_MODE)
   const adminMultiplayerMode = ref(storedMode === 'direct' ? 'direct' : 'netplay')
   const adminAutoNetplay = ref(localStorage.getItem(STORAGE_AUTO_NETPLAY) !== 'false')
+  // Feature Flags v0.14 (Fase 1): Por defecto Streaming oculto y 2P en Laboratorio Admin
+  const storedMpVis = localStorage.getItem(STORAGE_MP_VIS)
+  const multiplayerVisibility = ref(['off', 'admin', 'all'].includes(storedMpVis) ? storedMpVis : 'admin')
+  const streamingEnabled = ref(localStorage.getItem(STORAGE_STREAM_ENABLED) === 'true')
 
   const rooms = ref([])
   const generalMessages = ref([])
@@ -58,6 +64,17 @@ export const useLobbyStore = defineStore('lobby', () => {
   const effectiveMultiplayerMode = computed(() => {
     if (adminMultiplayerMode.value === 'direct') return 'direct'
     return effectiveNetplayUrl.value ? 'netplay' : 'direct'
+  })
+
+  const canSeeMultiplayer = computed(() => {
+    if (!auth.canAccessCloudCatalog) return false
+    if (multiplayerVisibility.value === 'all') return true
+    if (multiplayerVisibility.value === 'admin') return auth.isAdmin
+    return false
+  })
+
+  const canUseStreaming = computed(() => {
+    return Boolean(auth.canAccessCloudCatalog && streamingEnabled.value)
   })
 
   const activeRoom = computed(
@@ -123,6 +140,25 @@ export const useLobbyStore = defineStore('lobby', () => {
     globalNetplayUrl.value = clean
     if (clean && adminMultiplayerMode.value === 'netplay') {
       wakeNetplayServer(true)
+    }
+  }
+
+  async function saveFeatureFlags({ mpVisibility, streaming }) {
+    if (!auth.isAdmin) throw new Error('Solo el Administrador puede cambiar funciones activas.')
+    const patch = {}
+    if (['off', 'admin', 'all'].includes(mpVisibility)) {
+      multiplayerVisibility.value = mpVisibility
+      localStorage.setItem(STORAGE_MP_VIS, mpVisibility)
+      patch.multiplayerVisibility = mpVisibility
+    }
+    if (typeof streaming === 'boolean') {
+      streamingEnabled.value = streaming
+      localStorage.setItem(STORAGE_STREAM_ENABLED, String(streaming))
+      patch.streamingEnabled = streaming
+    }
+    if (Object.keys(patch).length) {
+      await savePlatformSettingsToCloud(patch)
+      syncRoomListenersForVisibility()
     }
   }
 
@@ -218,30 +254,21 @@ export const useLobbyStore = defineStore('lobby', () => {
     }
   }
 
-  function startMultiplayer() {
-    if (!auth.canAccessCloudCatalog) return
-
-    const params = new URLSearchParams(window.location.search)
-    const joinParam = (params.get('join') || '').trim().toUpperCase()
-    if (joinParam) pendingJoinCode.value = joinParam
-
-    if (!unsubSettings) {
-      unsubSettings = subscribePlatformSettings((settings) => {
-        if (typeof settings?.netplayUrl === 'string') {
-          globalNetplayUrl.value = settings.netplayUrl.trim().replace(/\/+$/, '')
-        }
-        // Solo sobreescribe si Firebase realmente trajo un valor explícito
-        if (settings?.multiplayerMode === 'direct' || settings?.multiplayerMode === 'netplay') {
-          setLocalMpMode(settings.multiplayerMode)
-        }
-        if (typeof settings?.autoNetplay === 'boolean') {
-          adminAutoNetplay.value = settings.autoNetplay
-          localStorage.setItem(STORAGE_AUTO_NETPLAY, String(settings.autoNetplay))
-        }
-        if (adminMultiplayerMode.value === 'netplay' && globalNetplayUrl.value) {
-          wakeNetplayServer(false)
-        }
-      })
+  function syncRoomListenersForVisibility() {
+    if (!canSeeMultiplayer.value) {
+      stopKeepAlive()
+      remoteP2Active.value = false
+      if (unsubRooms) {
+        unsubRooms()
+        unsubRooms = null
+      }
+      if (unsubGeneralChat) {
+        unsubGeneralChat()
+        unsubGeneralChat = null
+      }
+      rooms.value = []
+      generalMessages.value = []
+      return
     }
 
     if (!unsubRooms) {
@@ -287,6 +314,40 @@ export const useLobbyStore = defineStore('lobby', () => {
         generalMessages.value = list
       })
     }
+  }
+
+  function startMultiplayer() {
+    if (!auth.canAccessCloudCatalog) return
+
+    const params = new URLSearchParams(window.location.search)
+    const joinParam = (params.get('join') || '').trim().toUpperCase()
+    if (joinParam) pendingJoinCode.value = joinParam
+
+    if (!unsubSettings) {
+      unsubSettings = subscribePlatformSettings((settings) => {
+        if (typeof settings?.netplayUrl === 'string') {
+          globalNetplayUrl.value = settings.netplayUrl.trim().replace(/\/+$/, '')
+        }
+        if (settings?.multiplayerMode === 'direct' || settings?.multiplayerMode === 'netplay') {
+          setLocalMpMode(settings.multiplayerMode)
+        }
+        if (typeof settings?.autoNetplay === 'boolean') {
+          adminAutoNetplay.value = settings.autoNetplay
+          localStorage.setItem(STORAGE_AUTO_NETPLAY, String(settings.autoNetplay))
+        }
+        if (['off', 'admin', 'all'].includes(settings?.multiplayerVisibility)) {
+          multiplayerVisibility.value = settings.multiplayerVisibility
+          localStorage.setItem(STORAGE_MP_VIS, settings.multiplayerVisibility)
+        }
+        if (typeof settings?.streamingEnabled === 'boolean') {
+          streamingEnabled.value = settings.streamingEnabled
+          localStorage.setItem(STORAGE_STREAM_ENABLED, String(settings.streamingEnabled))
+        }
+        syncRoomListenersForVisibility()
+      })
+    }
+
+    syncRoomListenersForVisibility()
   }
 
   function stopMultiplayer() {
@@ -453,6 +514,10 @@ export const useLobbyStore = defineStore('lobby', () => {
     effectiveNetplayUrl,
     adminMultiplayerMode,
     adminAutoNetplay,
+    multiplayerVisibility,
+    streamingEnabled,
+    canSeeMultiplayer,
+    canUseStreaming,
     effectiveMultiplayerMode,
     activeRoomMode,
     netplayWakeState,
@@ -470,6 +535,7 @@ export const useLobbyStore = defineStore('lobby', () => {
     setPlayerName,
     setNetplayServerUrl,
     saveGlobalMultiplayerMode,
+    saveFeatureFlags,
     saveGlobalAutoNetplay,
     saveGlobalNetplayUrl,
     saveGlobalMultiplayerSettings,

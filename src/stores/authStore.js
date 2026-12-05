@@ -22,6 +22,9 @@ import {
   updatePresenceGame,
   stopPresenceTracking,
   subscribeAllPresence,
+  subscribeFeedback,
+  updateFeedbackStatusInCloud,
+  deleteFeedbackInCloud,
 } from '../services/firebaseService'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -34,6 +37,7 @@ export const useAuthStore = defineStore('auth', () => {
   const accessUsers = ref([])
   const allowedEmails = ref([])
   const presenceList = ref([])
+  const feedbackList = ref([])
 
   const initialized = ref(false)
   const loading = ref(false)
@@ -69,6 +73,7 @@ export const useAuthStore = defineStore('auth', () => {
   )
 
   const onlineUsers = computed(() => presenceList.value.filter((p) => p.online))
+  const openFeedbackCount = computed(() => feedbackList.value.filter((f) => f.status !== 'resolved').length)
   const presenceByUid = computed(() => {
     const map = {}
     for (const p of presenceList.value) {
@@ -119,6 +124,7 @@ export const useAuthStore = defineStore('auth', () => {
   let unsubAllUsers = null
   let unsubAllowed = null
   let unsubPresence = null
+  let unsubFeedback = null
 
   function cleanupSubscriptions() {
     if (unsubMyAccess) {
@@ -137,6 +143,10 @@ export const useAuthStore = defineStore('auth', () => {
       unsubPresence()
       unsubPresence = null
     }
+    if (unsubFeedback) {
+      unsubFeedback()
+      unsubFeedback = null
+    }
   }
 
   function initAuth(onAccessChange = null) {
@@ -154,6 +164,7 @@ export const useAuthStore = defineStore('auth', () => {
         accessUsers.value = []
         allowedEmails.value = []
         presenceList.value = []
+        feedbackList.value = []
         initialized.value = true
         if (onAccessChange) onAccessChange({ user: null, status: 'guest', canAccess: false })
         return
@@ -191,6 +202,9 @@ export const useAuthStore = defineStore('auth', () => {
         })
         unsubPresence = subscribeAllPresence((list) => {
           presenceList.value = list
+        })
+        unsubFeedback = subscribeFeedback((list) => {
+          feedbackList.value = list
         })
 
         if (onAccessChange) onAccessChange({ user: user.value, status: 'admin', canAccess: true })
@@ -257,6 +271,16 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       loading.value = false
     }
+  }
+
+  async function setFeedbackStatus(id, status) {
+    if (!isAdmin.value) return
+    await updateFeedbackStatusInCloud(id, status)
+  }
+
+  async function removeFeedback(id) {
+    if (!isAdmin.value) return
+    await deleteFeedbackInCloud(id)
   }
 
   async function approveUser(targetUid) {
@@ -341,6 +365,8 @@ export const useAuthStore = defineStore('auth', () => {
     accessUsers,
     allowedEmails,
     presenceList,
+    feedbackList,
+    openFeedbackCount,
     onlineUsers,
     presenceByUid,
     pendingRequests,
@@ -362,6 +388,8 @@ export const useAuthStore = defineStore('auth', () => {
     initAuth,
     reportPlayingGame,
     requestAccess,
+    setFeedbackStatus,
+    removeFeedback,
     approveUser,
     rejectUser,
     revokeUser,

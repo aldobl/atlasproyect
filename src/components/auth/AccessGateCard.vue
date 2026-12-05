@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-vue-next'
 import { useAuthStore } from '../../stores/authStore'
+import BrandLogo from '../layout/BrandLogo.vue'
 
 const emit = defineEmits(['open-auth', 'open-import'])
 const auth = useAuthStore()
@@ -58,7 +59,8 @@ async function handleSendRequest() {
 
     <!-- 1. Invitado (no ha iniciado sesión) -->
     <div v-else-if="!auth.isLoggedIn" class="max-w-2xl space-y-5">
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-3">
+        <BrandLogo size-class="h-12 w-12" rounded-class="rounded-2xl" />
         <span class="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/15 px-3 py-1 text-xs font-bold text-cyan-300 uppercase tracking-wider">
           <Lock class="h-3.5 w-3.5" /> Salón Privado
         </span>
