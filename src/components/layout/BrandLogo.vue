@@ -6,7 +6,9 @@ defineProps({
   roundedClass: { type: String, default: 'rounded-xl' },
 })
 
-// Intenta cargar primero tu logo personalizado (public/logo.png); si aún no existe usa public/logo.svg
+const base = import.meta.env.BASE_URL || './'
+const logoPng = `${base}logo.png`
+const logoSvg = `${base}logo.svg`
 const useFallback = ref(false)
 </script>
 
@@ -20,14 +22,14 @@ const useFallback = ref(false)
   >
     <img
       v-if="!useFallback"
-      src="./logo.png"
+      :src="logoPng"
       alt="AtlasProyect"
       class="h-full w-full object-contain"
       @error="useFallback = true"
     />
     <img
       v-else
-      src="./logo.svg"
+      :src="logoSvg"
       alt="AtlasProyect"
       class="h-full w-full object-contain"
     />
