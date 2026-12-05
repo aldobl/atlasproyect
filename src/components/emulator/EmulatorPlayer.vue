@@ -249,15 +249,9 @@ const iframeHtml = computed(() => {
   // FIX v0.12: En sesiones Netplay 2P NO ocultamos .ejs_settings_parent (EmulatorJS lo usa para mostrar el modal Netplay)
   // y además aplicamos estilos compactos móviles para que Crear Sala / Unirse nunca se corten ni queden en negro.
   const menuHideCss = hideCss
-    ? `.ejs_menu_bar, .ejs_menu_button, .ejs_context_menu, .ejs_settings_parent, .ejs_cheat_parent { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
-    : `.ejs_cheat_parent { display: none !important; }
-       .ejs_popup_box, .ejs_netplay_parent, .ejs_settings_parent {
-         max-width: 96vw !important;
-         max-height: 92vh !important;
-         overflow-y: auto !important;
-         z-index: 9999 !important;
-         box-sizing: border-box !important;
-       }`
+  ? `.ejs_menu_bar, .ejs_menu_button, .ejs_context_menu, .ejs_settings_parent, .ejs_cheat_parent { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
+  : `.ejs_cheat_parent { display: none !important; }`
+
   const padHideCss = hideNativePad
     ? `.ejs_virtualGamepad_parent, .ejs_virtualGamepad_button, .ejs_dpad_main, .ejs_virtualGamepad_left, .ejs_virtualGamepad_right { display: none !important; opacity: 0 !important; pointer-events: none !important; }`
     : ''
